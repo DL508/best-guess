@@ -4,7 +4,7 @@
 
 Best Guess is a free, open-source set of five short experiments you play in a browser. Each one is built to catch your own visual system in the act of guessing — and to show, on your own responses, how much of what you "see" is supplied by memory rather than by the light.
 
-**[Play it](https://DL508.github.io/best-guess/dist/best-guess-lab.html)** · **[Open the test console]((https://DL508.github.io/best-guess/dist/test-demo.html)** · **[For educators](docs/FOR-EDUCATORS.md)**
+**[Play it](https://DL508.github.io/best-guess/dist/best-guess-lab.html)** · **[Open the test console](https://DL508.github.io/best-guess/dist/test-demo.html)** · **[For educators](docs/FOR-EDUCATORS.md)**
 
 > **Never used GitHub before?** Open **[`START-HERE.txt`](START-HERE.txt)** — a plain-text, click-by-click guide that needs no programming experience. (Developers: see **[SETUP.md](SETUP.md)** for the command-line route, versions, and automation.)
 
