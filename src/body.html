@@ -1,0 +1,68 @@
+<header class="hud">
+  <div class="hud-in">
+    <div>
+      <div class="hud-lab">Score</div>
+      <div class="hud-score" id="hud-score">0</div>
+    </div>
+    <nav class="bars" id="bars" aria-label="Experiments"></nav>
+    <div class="hud-streak" id="hud-streak" data-on="0" title="Streak">
+      <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M7 0C7 4 3 4.5 3 8a4 4 0 0 0 8 0c0-1.6-.9-2.6-1.6-3.5C8.4 3.2 7 2 7 0Z" fill="currentColor"/></svg>
+      <span id="hud-streak-n">0</span>
+    </div>
+    <button class="icon-btn" id="mute-btn" aria-pressed="false" title="Mute sound" aria-label="Mute sound">
+      <svg width="17" height="17" viewBox="0 0 17 17" aria-hidden="true" id="mute-icon">
+        <path d="M8 2 4.5 5H2v7h2.5L8 15V2Z" fill="currentColor"/>
+        <path d="M11 5.5a4 4 0 0 1 0 6M13 3.5a7 7 0 0 1 0 10" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<div class="shell">
+  <section class="hero">
+    <div>
+      <div class="eyebrow">Five experiments · sound on</div>
+      <h1>You are not<br>seeing this.<br><em>You are guessing.</em></h1>
+      <p class="lede">
+        Perception is a prediction your brain checks against the light, and
+        memory supplies the prediction. Five experiments, each one built to
+        catch that happening in you. Every result is measured, not asserted.
+      </p>
+      <div class="hero-cta">
+        <button class="btn" id="start-btn">Start experiment I</button>
+        <button class="btn btn--ghost" id="demo-btn">Watch a bot play</button>
+      </div>
+      <div class="legend" id="legend" aria-hidden="true"></div>
+      <p class="tiny" style="margin-top:10px">
+        Gold is prediction. Cyan is sensation. Rose is inhibition. The colours
+        keep those meanings in all five.
+      </p>
+    </div>
+    <div id="hero-circuit" aria-label="Live diagram of the insula, pulvinar and V1 circuit"></div>
+  </section>
+
+  <div class="rail-head">
+    <h2>The five</h2>
+    <span class="readout" id="rail-note">Run them in order — each sets up the next</span>
+  </div>
+  <div class="rail" id="rail"></div>
+
+  <div class="stage" id="stage"></div>
+
+  <div class="summary-wrap" id="summary-panel">
+    <div class="rail-head"><h2>Your construction index</h2></div>
+    <div id="summary-body"></div>
+  </div>
+
+  <footer class="foot">
+    <p>
+      Built from <a href="https://dailyneuron.com/perception-and-memory-share-brain-circuits/">Perception and memory share brain circuits</a>
+      (Daily Neuron), and the work it covers: Kok on retrieval into short-term memory,
+      Tao et al. on the insula–pulvinar–V1 pincer, Pinna et al. on the phenomenal gradient,
+      Barkasi and Colomina-Alminana on memory colour.
+    </p>
+    <p style="margin-top:8px">
+      A demonstration, not a diagnostic. Nothing here leaves your browser.
+    </p>
+  </footer>
+</div>

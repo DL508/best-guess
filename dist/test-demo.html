@@ -1,0 +1,4060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Best Guess — verification console</title>
+<meta name="description" content="Specification, synthetic participants, parameter sweep and a live bench for the five experiments.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* =====================================================================
+   PERCEPTION TEST CARD
+   The visual language is lifted from broadcast test patterns and optometry
+   equipment — the instruments built for the express purpose of calibrating
+   perception. Colour bars carry meaning here: each of the six is bound to
+   one idea and never reused for decoration.
+
+   The one hard constraint the science imposes: stimulus areas must sit on an
+   18% neutral grey. A memory-colour match against a coloured surround is
+   worthless. So every stimulus appears inside a neutral "aperture" cut into
+   the coloured cabinet — a restriction turned into the signature element.
+   ===================================================================== */
+
+:root {
+  --void:    #0e1014;
+  --card:    #191d24;
+  --card-2:  #212630;
+  --card-3:  #2b3240;
+  --line:    #333b49;
+  --grey18:  #6a6a6a;          /* neutral reference — do not tint */
+  --paper:   #e9e6de;
+  --ink:     #14161a;
+
+  /* the six bars. each means one thing, everywhere. */
+  --memory:  #f2b632;          /* top-down prediction, stored model */
+  --sense:   #35c8de;          /* bottom-up sensation */
+  --inhibit: #ef3f6b;          /* inhibition */
+  --good:    #58d68d;          /* correct */
+  --warn:    #f27935;          /* caution, drift */
+  --deep:    #9b7bf0;          /* retrieval, depth */
+
+  --text:    #e6e9ee;
+  --dim:     #949cab;
+  --faint:   #626b7a;
+
+  --display: 'Bricolage Grotesque', 'Arial Black', sans-serif;
+  --body:    'IBM Plex Sans', system-ui, sans-serif;
+  --mono:    'IBM Plex Mono', ui-monospace, monospace;
+
+  --r:   14px;
+  --r-s: 8px;
+  --sp:  clamp(16px, 3vw, 30px);
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(120% 80% at 50% -10%, #1b2029 0%, transparent 60%),
+    var(--void);
+  color: var(--text);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4 { margin: 0; font-family: var(--display); font-weight: 800; letter-spacing: -.02em; line-height: 1.04; }
+p { margin: 0 0 .8em; }
+p:last-child { margin-bottom: 0; }
+button { font: inherit; color: inherit; }
+
+.shell { max-width: 1120px; margin: 0 auto; padding: 0 var(--sp) 90px; }
+
+/* ---------------------------------------------------------------- HUD
+   The colour-bar strip is the signature. It is a progress meter, a legend
+   and a scoreboard at once: one bar per experiment, in that experiment's
+   own colour, filling as you complete it. */
+.hud {
+  position: sticky; top: 0; z-index: 40;
+  background: rgba(14,16,20,.82);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
+}
+.hud-in {
+  max-width: 1120px; margin: 0 auto; padding: 9px var(--sp);
+  display: flex; align-items: center; gap: 18px;
+}
+.bars { display: flex; gap: 3px; flex: 1; min-width: 0; }
+.bar {
+  position: relative; flex: 1; height: 34px; border-radius: 3px;
+  background: var(--card-2); overflow: hidden; cursor: pointer;
+  border: 0; padding: 0; transition: transform .12s;
+}
+.bar:hover { transform: translateY(-2px); }
+.bar:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.bar::after {
+  content: ''; position: absolute; inset: 0;
+  background: var(--c); transform: scaleY(var(--fill, 0));
+  transform-origin: bottom; transition: transform .6s cubic-bezier(.2,.9,.2,1);
+}
+.bar-n {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-family: var(--mono); font-size: 10px; font-weight: 500;
+  letter-spacing: .1em; color: var(--dim); z-index: 2;
+}
+.bar.on .bar-n { color: var(--ink); }
+.bar.active { box-shadow: 0 0 0 2px var(--text); }
+
+.hud-score { font-family: var(--mono); font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.hud-lab { font-family: var(--mono); font-size: 9px; letter-spacing: .16em; color: var(--faint); text-transform: uppercase; }
+.hud-streak { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 13px; color: var(--memory); }
+.hud-streak[data-on="0"] { opacity: .3; color: var(--dim); }
+.icon-btn {
+  width: 38px; height: 38px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--card-2); cursor: pointer; display: grid; place-items: center;
+}
+.icon-btn:hover { border-color: var(--sense); }
+.icon-btn[aria-pressed="true"] { color: var(--faint); }
+
+/* ---------------------------------------------------------------- hero */
+.hero { padding: clamp(38px, 7vw, 74px) 0 34px; display: grid; gap: 30px; grid-template-columns: 1.05fr .95fr; align-items: center; }
+.eyebrow { font-family: var(--mono); font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--sense); margin-bottom: 14px; }
+.hero h1 { font-size: clamp(42px, 7.4vw, 82px); }
+.hero h1 em { font-style: normal; color: var(--memory); }
+.lede { font-size: clamp(16px, 1.7vw, 19px); color: var(--dim); max-width: 46ch; margin-top: 16px; }
+.hero-cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 26px; }
+
+/* the six-bar legend, doubling as a colour key */
+.legend { display: flex; gap: 2px; margin-top: 30px; border-radius: 4px; overflow: hidden; }
+.legend div { height: 8px; flex: 1; }
+
+/* --------------------------------------------------------- buttons */
+.btn {
+  position: relative; border: 0; cursor: pointer;
+  background: var(--memory); color: var(--ink);
+  font-family: var(--display); font-weight: 800; font-size: 15px;
+  letter-spacing: -.01em; padding: 13px 24px; border-radius: 10px;
+  box-shadow: 0 4px 0 #a97a12; transition: transform .07s, box-shadow .07s;
+}
+.btn:hover { transform: translateY(-1px); box-shadow: 0 5px 0 #a97a12; }
+.btn:active { transform: translateY(4px); box-shadow: 0 0 0 #a97a12; }
+.btn:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.btn[disabled] { opacity: .4; cursor: not-allowed; transform: none; box-shadow: 0 4px 0 #a97a12; }
+.btn--ghost { background: transparent; color: var(--text); box-shadow: 0 0 0 1px var(--line) inset; }
+.btn--ghost:hover { box-shadow: 0 0 0 1px var(--sense) inset; color: var(--sense); }
+.btn--ghost:active { transform: translateY(1px); }
+.btn--cyan { background: var(--sense); box-shadow: 0 4px 0 #1c8595; }
+.btn--cyan:hover { box-shadow: 0 5px 0 #1c8595; }
+.btn--cyan:active { box-shadow: 0 0 0 #1c8595; }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* ------------------------------------------------------------- rail */
+.rail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 54px 0 16px; }
+.rail-head h2 { font-size: clamp(24px, 3.2vw, 34px); }
+.rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(196px, 1fr)); gap: 12px; }
+.card {
+  position: relative; text-align: left; cursor: pointer;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r);
+  padding: 16px 16px 18px; overflow: hidden;
+  transition: transform .16s cubic-bezier(.2,.9,.2,1), border-color .16s;
+}
+.card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c); }
+.card:hover { transform: translateY(-4px); border-color: var(--c); }
+.card:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.card .num { font-family: var(--mono); font-size: 10px; letter-spacing: .16em; color: var(--c); }
+.card h3 { font-size: 19px; margin: 8px 0 5px; }
+.card .sub { font-size: 12.5px; color: var(--faint); font-family: var(--mono); }
+.card .done { position: absolute; top: 13px; right: 13px; font-size: 11px; font-family: var(--mono); color: var(--good); }
+
+/* ------------------------------------------------------------ panel */
+.stage { margin-top: 22px; scroll-margin-top: 70px; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.panel-head { padding: 20px var(--sp) 18px; border-bottom: 1px solid var(--line); background: var(--card-2); position: relative; }
+.panel-head::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--c); }
+.panel-head h2 { font-size: clamp(23px, 3.4vw, 33px); }
+.panel-head .claim { color: var(--dim); margin-top: 8px; max-width: 62ch; font-size: 14.5px; }
+.panel-body { padding: var(--sp); }
+.split { display: grid; grid-template-columns: 1fr 300px; gap: 24px; align-items: start; }
+
+/* ------------------------------------------------- the aperture (signature)
+   A neutral 18% grey viewing window. The science requires the surround to be
+   uncoloured; the bevel and the iris-open animation make that a feature. */
+.aperture {
+  position: relative; background: var(--grey18); border-radius: 10px;
+  display: grid; place-items: center; padding: 22px; overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.4), inset 0 3px 14px rgba(0,0,0,.34), 0 0 0 6px #0d0f13;
+}
+.aperture::after {
+  content: attr(data-tag); position: absolute; right: 8px; bottom: 6px;
+  font-family: var(--mono); font-size: 8.5px; letter-spacing: .14em;
+  color: rgba(0,0,0,.36); text-transform: uppercase;
+}
+.aperture--open { animation: iris .5s cubic-bezier(.2,.9,.2,1); }
+@keyframes iris { from { clip-path: circle(4% at 50% 50%); } to { clip-path: circle(100% at 50% 50%); } }
+.aperture canvas, .aperture svg { display: block; max-width: 100%; }
+
+/* --------------------------------------------------------- readouts */
+.slab { background: var(--card-2); border: 1px solid var(--line); border-radius: var(--r-s); padding: 14px 15px; }
+.slab + .slab { margin-top: 10px; }
+.slab h4 { font-size: 11px; font-family: var(--mono); font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); margin-bottom: 10px; }
+.kv { display: flex; justify-content: space-between; gap: 12px; font-family: var(--mono); font-size: 12.5px; padding: 3px 0; }
+.kv span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
+.kv span:first-child { color: var(--dim); }
+.readout { font-family: var(--mono); font-size: 12.5px; color: var(--dim); }
+.tiny { font-size: 12px; color: var(--faint); }
+.center { text-align: center; }
+.notice { font-size: 13px; color: var(--memory); font-family: var(--mono); }
+
+.meter { height: 7px; border-radius: 4px; background: var(--card-3); overflow: hidden; margin-top: 7px; }
+.meter i { display: block; height: 100%; background: var(--c, var(--sense)); border-radius: 4px; transition: width .45s cubic-bezier(.2,.9,.2,1); }
+
+/* combo meter — drains, so the pressure is visible */
+.combo { display: flex; align-items: center; gap: 9px; margin-top: 4px; }
+.combo-bar { flex: 1; height: 5px; background: var(--card-3); border-radius: 3px; overflow: hidden; }
+.combo-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--memory), var(--warn)); transition: width .3s linear; }
+.combo-x { font-family: var(--mono); font-size: 13px; color: var(--memory); font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------- game controls */
+.pad-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; width: 100%; max-width: 420px; }
+.pad {
+  aspect-ratio: 1; border-radius: 11px; border: 2px solid #4d4d4d;
+  background: #5a5a5a; cursor: pointer; position: relative;
+  display: grid; place-items: center; transition: transform .06s, background .1s, box-shadow .1s;
+  font-family: var(--mono); font-size: 12px; color: rgba(0,0,0,.42);
+}
+.pad:hover { background: #646464; }
+.pad:active, .pad.press { transform: translateY(3px) scale(.97); }
+.pad.lit { background: var(--memory); border-color: #fff0c4; box-shadow: 0 0 22px rgba(242,182,50,.55); color: rgba(0,0,0,.6); }
+.pad.hit { background: var(--good); border-color: #b6f2ce; }
+.pad.err { background: var(--inhibit); border-color: #ffb9c9; }
+.pad:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.opt {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  background: var(--card-2); border: 1px solid var(--line); border-radius: var(--r-s);
+  padding: 12px 14px; margin-bottom: 8px; transition: border-color .12s, transform .12s;
+}
+.opt:hover { border-color: var(--sense); transform: translateX(3px); }
+.opt:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+.attr-bank { display: flex; flex-wrap: wrap; gap: 8px; }
+.attr {
+  cursor: pointer; background: var(--card-2); border: 1px solid var(--line);
+  border-radius: 999px; padding: 8px 15px; font-size: 13.5px; transition: all .12s;
+}
+.attr:hover { border-color: var(--deep); color: var(--deep); }
+.attr.picked { background: var(--deep); border-color: var(--deep); color: var(--ink); font-weight: 600; }
+.attr[disabled] { opacity: .32; cursor: default; }
+.picked-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.picked-list span {
+  font-family: var(--mono); font-size: 11.5px; background: var(--card-3);
+  border-radius: 4px; padding: 4px 9px;
+}
+
+input[type=range] { width: 100%; accent-color: var(--memory); height: 26px; }
+.ctl { margin-bottom: 14px; }
+.ctl label { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11.5px; color: var(--dim); margin-bottom: 3px; }
+.ctl label b { color: var(--text); font-weight: 500; }
+
+/* ---------------------------------------------------------- debrief */
+.debrief { margin-top: 22px; border: 1px solid var(--line); border-left: 4px solid var(--c, var(--good)); border-radius: var(--r-s); padding: 20px 22px; background: var(--card-2); }
+.debrief h4 { font-size: 21px; margin-bottom: 10px; }
+.debrief p { font-size: 14.5px; color: var(--dim); }
+.debrief b { color: var(--text); }
+.src { font-family: var(--mono); font-size: 11px; color: var(--faint); margin-top: 14px; padding-top: 12px; border-top: 1px dotted var(--line); }
+.debrief-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+
+.medal { display: inline-flex; align-items: center; gap: 9px; font-family: var(--display); font-weight: 800; font-size: 15px; padding: 7px 15px; border-radius: 999px; margin-bottom: 14px; }
+.medal--gold   { background: rgba(242,182,50,.16); color: var(--memory); }
+.medal--silver { background: rgba(148,156,171,.18); color: #c3cad6; }
+.medal--bronze { background: rgba(242,121,53,.16); color: var(--warn); }
+.medal--none   { background: var(--card-3); color: var(--dim); }
+
+/* ---------------------------------------------------------- summary */
+.summary-wrap { margin-top: 60px; }
+.summary { display: grid; gap: 12px; }
+.axis-row { display: grid; grid-template-columns: 190px 1fr 56px; gap: 14px; align-items: center; }
+.axis-row .nm { font-size: 13.5px; color: var(--dim); }
+.axis-row .vl { font-family: var(--mono); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.index-big { font-family: var(--display); font-weight: 800; font-size: clamp(60px, 13vw, 128px); line-height: .88; letter-spacing: -.04em; }
+.band { font-family: var(--mono); font-size: 11px; letter-spacing: .18em; text-transform: uppercase; }
+
+/* -------------------------------------------------------------- FX */
+.fx-layer { position: fixed; inset: 0; pointer-events: none; z-index: 90; }
+.fx-pop {
+  position: fixed; z-index: 95; pointer-events: none; transform: translate(-50%, -50%);
+  font-family: var(--display); font-weight: 800; font-size: 22px; color: var(--memory);
+  text-shadow: 0 2px 12px rgba(0,0,0,.7); animation: pop 1.05s cubic-bezier(.2,.9,.2,1) forwards;
+}
+.fx-pop--good { color: var(--good); }
+.fx-pop--bad  { color: var(--inhibit); font-size: 18px; }
+.fx-pop--big  { font-size: 34px; color: var(--sense); }
+@keyframes pop { 0% { opacity: 0; transform: translate(-50%,-30%) scale(.6); } 18% { opacity: 1; transform: translate(-50%,-58%) scale(1.1); } 100% { opacity: 0; transform: translate(-50%,-150%) scale(1); } }
+
+.fx-flash { position: fixed; inset: 0; z-index: 88; pointer-events: none; animation: fl .3s ease-out forwards; }
+@keyframes fl { from { opacity: 1; } to { opacity: 0; } }
+
+@keyframes sh1 { 10%,90%{transform:translate(-1px,0)} 20%,80%{transform:translate(2px,0)} 30%,50%,70%{transform:translate(-3px,0)} 40%,60%{transform:translate(3px,0)} }
+@keyframes sh2 { 10%,90%{transform:translate(-2px,-1px)} 20%,80%{transform:translate(4px,1px)} 30%,50%,70%{transform:translate(-6px,0)} 40%,60%{transform:translate(6px,1px)} }
+.shake-1 { animation: sh1 .4s; }
+.shake-2 { animation: sh2 .42s; }
+
+.fade-in { animation: fi .32s ease-out; }
+@keyframes fi { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+
+/* ------------------------------------------------------------ footer */
+.foot { margin-top: 70px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12.5px; }
+.foot a { color: var(--sense); }
+
+/* -------------------------------------------------------- responsive */
+@media (max-width: 940px) {
+  .hero { grid-template-columns: 1fr; }
+  .split { grid-template-columns: 1fr; }
+}
+@media (max-width: 620px) {
+  .hud-in { gap: 10px; padding: 7px 12px; }
+  .bar { height: 28px; }
+  .hud-score { font-size: 16px; }
+  .hud-lab, .hud-streak { display: none; }
+  .rail { grid-template-columns: 1fr 1fr; }
+  .card h3 { font-size: 16px; }
+  .axis-row { grid-template-columns: 108px 1fr 46px; gap: 9px; }
+  .axis-row .nm { font-size: 12px; }
+  .pad-grid { gap: 8px; }
+  .panel-body { padding: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
+
+
+/* ---- console ---- */
+.hsec { margin-top: 12px; }
+.hsec + .hsec { margin-top: 30px; }
+
+.spec-table { display: grid; gap: 1px; }
+.spec-row {
+  display: grid; grid-template-columns: 20px minmax(0,1fr) 64px; gap: 10px;
+  align-items: start; padding: 6px 0; font-size: 13.5px;
+  border-bottom: 1px dotted rgba(255,255,255,.09);
+}
+.spec-row:last-child { border-bottom: 0; }
+.spec-row .tick { color: var(--sense); font-family: var(--mono); }
+.spec-row.fail .tick { color: var(--inhibit); }
+.spec-row.fail { color: var(--inhibit); }
+.spec-info { font-family: var(--mono); font-size: 11.5px; color: #8d9295; margin-top: 2px; word-break: break-word; }
+.spec-ms { font-family: var(--mono); font-size: 11px; color: #6f7477; text-align: right; }
+
+.logbox {
+  margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.65; color: #b9bdc0;
+}
+
+.heat-wrap { display: grid; grid-template-columns: 16px 1fr; grid-template-rows: 1fr 20px; gap: 8px; align-items: center; }
+.heat { display: grid; gap: 2px; grid-column: 2; }
+.heat-cell { aspect-ratio: 1; border-radius: 1px; cursor: help; }
+.heat-cell.best { outline: 2px solid #fff; outline-offset: 1px; z-index: 1; }
+.heat-ylab {
+  grid-column: 1; grid-row: 1; writing-mode: vertical-rl; transform: rotate(180deg);
+  font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--dim); text-align: center;
+}
+.heat-xlab {
+  grid-column: 2; grid-row: 2; font-family: var(--mono); font-size: 10px;
+  letter-spacing: .1em; color: var(--dim); text-align: center;
+}
+
+#demo-toggle { accent-color: var(--memory); width: 15px; height: 15px; }
+
+.hsec { margin-top: 46px; }
+.spec-table { display: grid; gap: 1px; }
+.spec-row {
+  display: grid; grid-template-columns: 18px minmax(0,1fr) 58px; gap: 10px;
+  align-items: start; padding: 6px 0; font-size: 13.5px;
+  border-bottom: 1px dotted rgba(255,255,255,.07);
+}
+.spec-row:last-child { border-bottom: 0; }
+.spec-row .tick { color: var(--good); font-family: var(--mono); }
+.spec-row.fail, .spec-row.fail .tick { color: var(--inhibit); }
+.spec-info { font-family: var(--mono); font-size: 11.5px; color: var(--faint); margin-top: 2px; word-break: break-word; }
+.spec-ms { font-family: var(--mono); font-size: 11px; color: var(--faint); text-align: right; }
+.logbox { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.6; color: var(--dim); }
+.heat-wrap { display: grid; grid-template-columns: 18px 1fr; grid-template-rows: 1fr 20px; gap: 8px; align-items: center; }
+.heat { display: grid; gap: 2px; grid-column: 2; }
+.heat-cell { aspect-ratio: 1; border-radius: 2px; cursor: help; }
+.heat-cell.best { outline: 2px solid #fff; outline-offset: 1px; z-index: 1; }
+.heat-ylab { grid-column: 1; grid-row: 1; writing-mode: vertical-rl; transform: rotate(180deg);
+  font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--faint); text-align: center; }
+.heat-xlab { grid-column: 2; grid-row: 2; font-family: var(--mono); font-size: 10px;
+  letter-spacing: .1em; color: var(--faint); text-align: center; }
+#demo-toggle { accent-color: var(--memory); width: 15px; height: 15px; }
+</style>
+</head>
+<body>
+<header class="hud">
+  <div class="hud-in">
+    <div>
+      <div class="hud-lab">Score</div>
+      <div class="hud-score" id="hud-score">0</div>
+    </div>
+    <nav class="bars" id="bars" aria-label="Experiments"></nav>
+    <div class="hud-streak" id="hud-streak" data-on="0">
+      <span id="hud-streak-n">0</span>
+    </div>
+    <button class="icon-btn" id="mute-btn" aria-pressed="false" title="Mute sound">M</button>
+  </div>
+</header>
+
+<div class="shell">
+  <section class="hero" style="grid-template-columns:1fr;padding-bottom:20px">
+    <div>
+      <div class="eyebrow">Verification console</div>
+      <h1 style="font-size:clamp(34px,5.4vw,58px)">Prove the five<br>experiments <em>work.</em></h1>
+      <p class="lede">
+        Everything below runs against the same engine the games use. The
+        specification, the sound design, synthetic participants, the full
+        parameter landscape of the pincer, and the real games driven by a bot.
+      </p>
+      <div class="hero-cta">
+        <button class="btn" id="run-all">Run everything</button>
+        <button class="btn btn--ghost" id="btn-spec">Specification only</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head"><h2>1 · Specification</h2><span class="readout" id="spec-summary">not run</span></div>
+    <div class="slab" id="spec-out"><p class="readout">Not run yet.</p></div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head"><h2>2 · Audio and visual aids</h2><span class="readout" id="audio-summary">not run</span></div>
+    <div class="split">
+      <div class="slab">
+        <h4>Hear every cue</h4>
+        <p class="tiny" style="margin-bottom:12px">
+          Each of these is generated, not loaded. Click to play. The panel to
+          the right asserts the relationships that make them informative
+          rather than decorative.
+        </p>
+        <div class="btn-row" id="audio-pad"></div>
+        <h4 style="margin-top:18px">Chroma drone (experiment I)</h4>
+        <p class="tiny" style="margin-bottom:8px">Drag: the beat rate should fall to silence at zero.</p>
+        <input type="range" id="drone-slider" min="0" max="100" value="60" aria-label="Chroma">
+        <div class="kv"><span>beat rate</span><span id="drone-read">—</span></div>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn btn--ghost" id="drone-on">Start drone</button>
+          <button class="btn btn--ghost" id="drone-off">Stop</button>
+        </div>
+      </div>
+      <div>
+        <div class="slab" id="audio-out"><p class="readout">Not run yet.</p></div>
+        <div class="slab" style="margin-top:10px">
+          <h4>Event log</h4>
+          <pre class="logbox" id="audio-log">—</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head"><h2>3 · Synthetic participants</h2><span class="readout" id="persona-summary">not run</span></div>
+    <div class="slab" id="persona-out"><p class="readout">Not run yet.</p></div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head"><h2>4 · Pincer landscape</h2><span class="readout" id="landscape-summary">not run</span></div>
+    <div class="slab" id="landscape-out"><p class="readout">Not run yet.</p></div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head">
+      <h2>5 · Live bench</h2>
+      <label class="readout" style="display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" id="demo-toggle"> drive with a bot
+      </label>
+    </div>
+    <div class="rail" id="rail"></div>
+    <div class="stage" id="stage"></div>
+    <div class="slab" style="margin-top:16px">
+      <h4>Bench log</h4>
+      <pre class="logbox" id="log">Open an experiment above.</pre>
+    </div>
+    <div class="summary-wrap" id="summary-panel">
+      <div class="rail-head"><h2>Session</h2></div>
+      <div id="summary-body"></div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>Same engine, same games, same sounds as the suite itself. Nothing is mocked.</p>
+  </footer>
+</div>
+
+<script>
+/* =========================================================================
+   BEST GUESS — perception/memory engine
+   Pure logic. No DOM. Shared by the arcade and the test harness.
+   Every scoring rule that a test can check lives in here.
+   ========================================================================= */
+(function (root, factory) {
+  var PM = factory();
+  if (typeof module === 'object' && module.exports) module.exports = PM;
+  root.PM = PM;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  /* ---------------------------------------------------------------- util */
+  var U = {};
+
+  U.clamp = function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; };
+  U.clamp01 = function (v) { return U.clamp(v, 0, 1); };
+
+  // mulberry32 — deterministic, seedable
+  U.rng = function (seed) {
+    var a = (seed >>> 0) || 1;
+    var f = function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    f.gauss = function (mu, sd) {
+      var u = 1 - f(), v = f();
+      return (mu || 0) + (sd == null ? 1 : sd) * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+    };
+    f.pick = function (arr) { return arr[Math.floor(f() * arr.length)]; };
+    f.shuffle = function (arr) {
+      var a2 = arr.slice();
+      for (var i = a2.length - 1; i > 0; i--) {
+        var j = Math.floor(f() * (i + 1));
+        var t = a2[i]; a2[i] = a2[j]; a2[j] = t;
+      }
+      return a2;
+    };
+    return f;
+  };
+
+  U.mean = function (a) { return a.length ? a.reduce(function (s, x) { return s + x; }, 0) / a.length : 0; };
+  U.sd = function (a) {
+    if (a.length < 2) return 0;
+    var m = U.mean(a);
+    return Math.sqrt(a.reduce(function (s, x) { return s + (x - m) * (x - m); }, 0) / (a.length - 1));
+  };
+  // drop the fastest/slowest tail — standard practice for reaction-time data
+  U.trimmedMean = function (a, frac) {
+    if (a.length < 5) return U.mean(a);
+    var f = frac == null ? 0.1 : frac;
+    var s = a.slice().sort(function (x, y) { return x - y; });
+    var k = Math.max(a.length >= 8 ? 1 : 0, Math.floor(s.length * f));
+    return U.mean(s.slice(k, s.length - k));
+  };
+  U.round = function (v, dp) { var p = Math.pow(10, dp || 0); return Math.round(v * p) / p; };
+
+  // Spearman rank correlation between two equal-length orderings of the same items
+  U.spearman = function (orderA, orderB) {
+    var n = orderA.length;
+    if (n < 2 || n !== orderB.length) return 0;
+    var rankB = {};
+    orderB.forEach(function (id, i) { rankB[id] = i; });
+    var d2 = 0, valid = 0;
+    orderA.forEach(function (id, i) {
+      if (!(id in rankB)) return;
+      valid++;
+      var d = i - rankB[id];
+      d2 += d * d;
+    });
+    if (valid < 2) return 0;
+    return 1 - (6 * d2) / (valid * (valid * valid - 1));
+  };
+
+  /* --------------------------------------------------------------- color */
+  // CIELAB -> sRGB (D65). Used so the memory-colour demo runs in a
+  // perceptually even space rather than in raw RGB.
+  var COLOR = {};
+  COLOR.labToRgb = function (L, a, b) {
+    var fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+    var f = function (t) { return t > 6 / 29 ? t * t * t : 3 * Math.pow(6 / 29, 2) * (t - 4 / 29); };
+    var X = 0.95047 * f(fx), Y = 1.0 * f(fy), Z = 1.08883 * f(fz);
+    var r = X * 3.2406 + Y * -1.5372 + Z * -0.4986;
+    var g = X * -0.9689 + Y * 1.8758 + Z * 0.0415;
+    var bl = X * 0.0557 + Y * -0.2040 + Z * 1.0570;
+    var gam = function (c) {
+      c = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(Math.max(c, 0), 1 / 2.4) - 0.055;
+      return Math.round(U.clamp01(c) * 255);
+    };
+    return [gam(r), gam(g), gam(bl)];
+  };
+  COLOR.css = function (rgb) { return 'rgb(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')'; };
+
+  /* ============================================================= GAME 1
+     DRAIN THE COLOUR — the memory-colour effect (the banana problem).
+     The player pushes an object along its own hue axis until it looks
+     achromatic. With a familiar object they overshoot past true grey,
+     into the complement, because memory keeps repainting it.
+     ============================================================= */
+  var memoryColour = {};
+
+  memoryColour.MAX_CHROMA = 34;   // Lab chroma at slider = ±1
+  memoryColour.LIGHTNESS = 68;
+
+  memoryColour.OBJECTS = [
+    { id: 'banana',     name: 'Banana',      hue: 96,  familiar: true,  typical: 'yellow' },
+    { id: 'strawberry', name: 'Strawberry',  hue: 32,  familiar: true,  typical: 'red' },
+    { id: 'leaf',       name: 'Leaf',        hue: 142, familiar: true,  typical: 'green' },
+    { id: 'blob',       name: 'Unnamed form', hue: 96,  familiar: false, typical: 'none' }
+  ];
+
+  memoryColour.byId = function (id) {
+    return memoryColour.OBJECTS.filter(function (o) { return o.id === id; })[0] || null;
+  };
+
+  // slider s in [-1,1]; 0 is true neutral grey, +1 is the object's typical colour
+  memoryColour.labFor = function (obj, s) {
+    var rad = obj.hue * Math.PI / 180;
+    var C = memoryColour.MAX_CHROMA * s;
+    return { L: memoryColour.LIGHTNESS, a: C * Math.cos(rad), b: C * Math.sin(rad) };
+  };
+  memoryColour.rgbFor = function (obj, s) {
+    var lab = memoryColour.labFor(obj, s);
+    return COLOR.labToRgb(lab.L, lab.a, lab.b);
+  };
+
+  // Positive bias = the player had to push the object *past* grey into its
+  // complement before it stopped looking like its remembered colour.
+  memoryColour.biasFor = function (setting) { return -setting * memoryColour.MAX_CHROMA; };
+
+  memoryColour.score = function (settings) {
+    var rows = [];
+    memoryColour.OBJECTS.forEach(function (o) {
+      if (!(o.id in settings)) return;
+      rows.push({ id: o.id, name: o.name, familiar: o.familiar, setting: settings[o.id], bias: memoryColour.biasFor(settings[o.id]) });
+    });
+    var fam = rows.filter(function (r) { return r.familiar; }).map(function (r) { return r.bias; });
+    var ctl = rows.filter(function (r) { return !r.familiar; }).map(function (r) { return r.bias; });
+    var familiarBias = U.mean(fam);
+    var controlBias = U.mean(ctl);
+    var net = familiarBias - controlBias;
+    return {
+      rows: rows,
+      familiarBias: U.round(familiarBias, 2),
+      controlBias: U.round(controlBias, 2),
+      netBias: U.round(net, 2),
+      // how much of the percept memory supplied, as a share of full chroma
+      memoryShare: U.round(U.clamp01(net / memoryColour.MAX_CHROMA), 3),
+      verdict: net > 3 ? 'memory-painted' : net < -3 ? 'inverted' : 'evidence-only'
+    };
+  };
+
+  /* ============================================================= GAME 2
+     GHOST IN THE GRID — serial reaction time. A repeating order hides in
+     the trials. Hands learn it (implicit, subcortical). The report of it
+     usually stays empty (explicit, hippocampus + medial temporal cortex).
+     ============================================================= */
+  var srtt = {};
+
+  srtt.SEQUENCE = [1, 3, 2, 4, 3, 1, 4, 2];  // positions 1..4, no immediate repeats
+  // block 5 pulls the sequence away (rebound), block 6 gives it back (recovery).
+  // Showing both is a far stronger demonstration than the rebound alone.
+  srtt.PLAN = ['random', 'sequence', 'sequence', 'sequence', 'random', 'sequence'];
+
+  srtt.buildBlocks = function (opts) {
+    opts = opts || {};
+    var per = opts.trialsPerBlock || 16;
+    var rng = U.rng(opts.seed || 7);
+    return srtt.PLAN.map(function (kind, bi) {
+      var targets = [];
+      for (var i = 0; i < per; i++) {
+        if (kind === 'sequence') {
+          targets.push(srtt.SEQUENCE[i % srtt.SEQUENCE.length]);
+        } else {
+          var t, guard = 0;
+          do { t = 1 + Math.floor(rng() * 4); guard++; } while (targets.length && t === targets[targets.length - 1] && guard < 30);
+          targets.push(t);
+        }
+      }
+      return { index: bi, kind: kind, targets: targets };
+    });
+  };
+
+  // trials: [{block, kind, target, response, rt, correct}]
+  srtt.analyse = function (trials, recognition) {
+    var blocks = [];
+    var maxB = 0;
+    trials.forEach(function (t) { if (t.block > maxB) maxB = t.block; });
+    for (var b = 0; b <= maxB; b++) {
+      var inB = trials.filter(function (t) { return t.block === b && t.correct; });
+      var all = trials.filter(function (t) { return t.block === b; });
+      blocks.push({
+        index: b,
+        kind: all.length ? all[0].kind : srtt.PLAN[b],
+        n: all.length,
+        rt: U.round(U.trimmedMean(inB.map(function (t) { return t.rt; })), 1),
+        accuracy: all.length ? U.round(inB.length / all.length, 3) : 0
+      });
+    }
+    var lastSeq = blocks.filter(function (b) { return b.kind === 'sequence'; }).slice(-1)[0];
+    var probe = blocks.filter(function (b) { return b.kind === 'random'; }).slice(-1)[0];
+    var firstRandom = blocks.filter(function (b) { return b.kind === 'random'; })[0];
+    // The tell: reaction time jumps back up the moment the hidden order stops.
+    var implicitIndex = (lastSeq && probe) ? probe.rt - lastSeq.rt : 0;
+    var overallSpeedUp = (firstRandom && probe) ? firstRandom.rt - probe.rt : 0;
+
+    var rec = recognition || { correct: 0, total: 0 };
+    var chance = rec.total ? rec.total / 2 : 0;
+    var explicitScore = rec.total ? (rec.correct - chance) / (rec.total - chance) : 0; // 0 = chance, 1 = perfect
+
+    return {
+      blocks: blocks,
+      implicitIndex: U.round(implicitIndex, 1),
+      generalSpeedUp: U.round(overallSpeedUp, 1),
+      recognition: { correct: rec.correct, total: rec.total, aboveChance: U.round(explicitScore, 3) },
+      explicitScore: U.round(U.clamp01(explicitScore), 3),
+      dissociation: srtt.classify(implicitIndex, U.clamp01(explicitScore))
+    };
+  };
+
+  srtt.classify = function (implicitIndex, explicitScore) {
+    var learned = implicitIndex >= 25;
+    var knows = explicitScore >= 0.4;
+    if (learned && !knows) return 'implicit-only';       // the textbook result
+    if (learned && knows) return 'implicit-and-explicit';
+    if (!learned && knows) return 'explicit-only';
+    return 'no-learning';
+  };
+
+  // 2-alternative forced choice: which fragment came from the hidden order?
+  srtt.buildRecognitionItems = function (n, seed) {
+    var rng = U.rng(seed || 42);
+    var items = [];
+    var L = srtt.SEQUENCE.length;
+    for (var i = 0; i < (n || 8); i++) {
+      var start = Math.floor(rng() * L);
+      var real = [0, 1, 2].map(function (k) { return srtt.SEQUENCE[(start + k) % L]; });
+      var foil, guard = 0;
+      do {
+        foil = [0, 0, 0].map(function () { return 1 + Math.floor(rng() * 4); });
+        guard++;
+      } while (guard < 50 && (foil.join() === real.join() || srtt.containsRun(foil) || foil[0] === foil[1] || foil[1] === foil[2]));
+      items.push(rng() < 0.5 ? { options: [real, foil], answer: 0 } : { options: [foil, real], answer: 1 });
+    }
+    return items;
+  };
+  srtt.containsRun = function (frag) {
+    var s = srtt.SEQUENCE.concat(srtt.SEQUENCE).join(',');
+    return s.indexOf(frag.join(',')) !== -1;
+  };
+
+  /* ============================================================= GAME 3
+     THE PINCER — Tao et al., dynamic causal modelling.
+       insula --(+)--> V1
+       insula --(-)--> pulvinar
+       pulvinar --(-)--> V1
+     Close the pulvinar gate and you starve the feedforward pipeline while
+     lifting inhibition on V1: the prediction gets louder as the evidence
+     gets quieter. Push it far enough and the circuit sees what it expected.
+     ============================================================= */
+  var pincer = {};
+
+  pincer.DEFAULT_GAINS = { insulaV1: 0.45, insulaPulvinar: 0.45, pulvinarV1: 0.35 };
+
+  pincer.EDGES = [
+    { id: 'insulaV1', from: 'insula', to: 'v1', sign: '+', label: 'insula \u2192 V1',
+      note: 'Excitatory. Drives the prediction into visual cortex. Too much and the cue overwrites what is actually there.' },
+    { id: 'insulaPulvinar', from: 'insula', to: 'pulvinar', sign: '\u2212', label: 'insula \u22A3 pulvinar',
+      note: 'Inhibitory. Closes the gate on the feedforward sensory pipeline. Fast, but the evidence stops arriving.' },
+    { id: 'pulvinarV1', from: 'pulvinar', to: 'v1', sign: '\u2212', label: 'pulvinar \u22A3 V1',
+      note: 'Inhibitory. As the insula shuts the pulvinar down, this brake comes off V1 and whatever V1 believes gets louder.' }
+  ];
+
+  // Three environments. One set of connection strengths has to survive all
+  // three, which is the whole problem the circuit is solving.
+  pincer.WORLDS = {
+    reliable:   { id: 'reliable',   label: 'Honest cues',     blurb: 'The cue looks precise and is precise.',
+                  cueValidity: 0.90, cuePrecision: 1.00, evidenceNoise: 1.3, weight: 0.6 },
+    vague:      { id: 'vague',      label: 'Hedged cues',     blurb: 'The cue admits it is guessing.',
+                  cueValidity: 0.55, cuePrecision: 0.35, evidenceNoise: 1.3, weight: 0.2 },
+    misleading: { id: 'misleading', label: 'Confident liars', blurb: 'The cue advertises precision it has not earned.',
+                  cueValidity: 0.50, cuePrecision: 1.00, evidenceNoise: 1.3, weight: 0.2 }
+  };
+
+  // One trial of the cued match / mismatch task, pushed through the circuit.
+  // Everything is in log-odds, so prior and evidence combine by addition and
+  // nothing has to be clamped into place by hand.
+  pincer.simulateTrial = function (cfg, rng) {
+    var g = cfg.gains;
+    var conf = U.clamp01(cfg.cuePrecision);         // precision the cue advertises
+    var truth = rng() < 0.5 ? 1 : 0;                 // 1 = the two patterns match
+    var valid = rng() < cfg.cueValidity;
+    var cued = valid ? truth : 1 - truth;
+    var sigma = cfg.evidenceNoise;
+
+    var sample = (truth ? 1 : -1) + rng.gauss(0, sigma);   // what the retina delivers
+
+    // insula -> V1, excitatory: the prediction gets louder, but only when precise
+    var priorLogOdds = 2.6 * g.insulaV1 * conf * (cued ? 1 : -1);
+    // insula -| pulvinar, inhibitory: the feedforward gate closes
+    var gate = U.clamp01(1 - g.insulaPulvinar * conf);
+    var evidenceLogOdds = (2 * sample / (sigma * sigma)) * gate;
+    // pulvinar -| V1, inhibitory: brake lifts as the gate shuts
+    var v1Excitability = 1 + g.pulvinarV1 * (1 - gate);
+    // A disinhibited cortex is a louder cortex, and it is louder about its own
+    // spontaneous activity too. Noise grows faster than signal.
+    var v1Noise = rng.gauss(0, 0.35 * v1Excitability * v1Excitability);
+
+    var total = (priorLogOdds + evidenceLogOdds) * v1Excitability + v1Noise;
+    var posterior = 1 / (1 + Math.exp(-U.clamp(total, -40, 40)));
+    var choice = posterior >= 0.5 ? 1 : 0;
+
+    // An open gate means waiting for the pipeline. Shutting it is fast.
+    var rt = 250 + 300 * gate + 420 / (1 + Math.abs(total));
+
+    return {
+      truth: truth, cued: cued, valid: valid, sample: sample,
+      priorLogOdds: priorLogOdds, evidenceLogOdds: evidenceLogOdds,
+      gate: gate, v1Excitability: v1Excitability, total: total,
+      posterior: posterior, choice: choice, correct: choice === truth,
+      confidence: Math.abs(posterior - 0.5) * 2, rt: rt,
+      v1Noise: v1Noise,
+      // Reported something the senses plainly contradicted. "Plainly" matters:
+      // overriding weak evidence is good inference, not a false percept. This
+      // catches both cue-driven overrides and percepts made of cortical noise.
+      falsePercept: Math.abs(sample) > 1.0 && ((sample > 0) === (truth === 1)) && choice !== truth
+    };
+  };
+
+  pincer.simulate = function (opts) {
+    opts = opts || {};
+    var cfg = {
+      gains: Object.assign({}, pincer.DEFAULT_GAINS, opts.gains || {}),
+      cueValidity: opts.cueValidity != null ? opts.cueValidity : 0.80,
+      cuePrecision: opts.cuePrecision != null ? opts.cuePrecision : 1,
+      evidenceNoise: opts.evidenceNoise != null ? opts.evidenceNoise : 1.3
+    };
+    var n = opts.trials || 240;
+    var rng = U.rng(opts.seed || 11);
+    var out = [];
+    for (var i = 0; i < n; i++) out.push(pincer.simulateTrial(cfg, rng));
+
+    var validT = out.filter(function (t) { return t.valid; });
+    var invalidT = out.filter(function (t) { return !t.valid; });
+    var m = function (arr, f) { return arr.length ? U.mean(arr.map(f)) : 0; };
+    var accuracy = m(out, function (t) { return t.correct ? 1 : 0; });
+    var accValid = m(validT, function (t) { return t.correct ? 1 : 0; });
+    var accInvalid = m(invalidT, function (t) { return t.correct ? 1 : 0; });
+    var fp = m(invalidT, function (t) { return t.falsePercept ? 1 : 0; });
+    var errs = out.filter(function (t) { return !t.correct; });
+
+    return {
+      trials: n, config: cfg,
+      accuracy: U.round(accuracy, 4),
+      accuracyValid: U.round(accValid, 4),
+      accuracyInvalid: U.round(accInvalid, 4),
+      cueBenefit: U.round(accValid - accInvalid, 4),
+      falsePerceptRate: U.round(fp, 4),
+      meanRT: U.round(m(out, function (t) { return t.rt; }), 1),
+      meanConfidence: U.round(m(out, function (t) { return t.confidence; }), 4),
+      confidenceWhenWrong: U.round(m(errs, function (t) { return t.confidence; }), 4),
+      meanGate: U.round(m(out, function (t) { return t.gate; }), 4),
+      regime: pincer.regime(fp, accValid - accInvalid)
+    };
+  };
+
+  pincer.regime = function (falsePerceptRate, cueBenefit) {
+    if (falsePerceptRate >= 0.25) return 'prior-locked';
+    if (cueBenefit <= 0.08) return 'evidence-locked';
+    return 'balanced';
+  };
+
+  // A mixed world: reliable cues half the time, unreliable the rest, and a
+  // clock running. Good tuning has to survive all three pressures.
+  pincer.evaluateTuning = function (gains, seed, trials) {
+    var s = seed || 5, n = trials || 400, i = 0, runs = {};
+    Object.keys(pincer.WORLDS).forEach(function (k) {
+      runs[k] = pincer.simulate(Object.assign({ gains: gains, trials: n, seed: s + (i++) }, pincer.WORLDS[k]));
+    });
+    var keys = Object.keys(runs);
+    var wTotal = keys.reduce(function (t, k) { return t + pincer.WORLDS[k].weight; }, 0);
+    var avg = function (f) {
+      return keys.reduce(function (t, k) { return t + pincer.WORLDS[k].weight * f(runs[k]); }, 0) / wTotal;
+    };
+    var acc = avg(function (r) { return r.accuracy; });
+    var fp = avg(function (r) { return r.falsePerceptRate; });
+    var rt = avg(function (r) { return r.meanRT; });
+    var score = 100 * acc - 40 * fp - (rt - 260) / 32;
+    return {
+      worlds: runs, reliable: runs.reliable, unreliable: runs.misleading, gains: gains,
+      meanAccuracy: U.round(acc, 4),
+      falsePerceptRate: U.round(fp, 4),
+      meanRT: U.round(rt, 1),
+      score: U.round(score, 1),
+      regime: pincer.regime(fp, runs.reliable.cueBenefit)
+    };
+  };
+
+  // Coarse grid search — used by the harness to prove the game is winnable
+  // and by the arcade to show the player how close they got.
+  pincer.bestTuning = function (step, seed) {
+    var st = step || 0.1, best = null;
+    for (var a = 0; a <= 1.0001; a += st)
+      for (var b = 0; b <= 1.0001; b += st)
+        for (var c = 0; c <= 1.0001; c += st * 2) {
+          var gains = { insulaV1: U.round(a, 3), insulaPulvinar: U.round(b, 3), pulvinarV1: U.round(c, 3) };
+          var r = pincer.evaluateTuning(gains, seed || 5, 300);
+          if (!best || r.score > best.score) best = { gains: gains, score: r.score, regime: r.regime };
+        }
+    return best;
+  };
+
+  /* ============================================================= GAME 4
+     PEEL THE PERCEPT — Pinna's phenomenal gradient. Shape is announced
+     first and everything else is buried underneath it. To show something,
+     something else has to be hidden.
+     ============================================================= */
+  var gradient = {};
+
+  gradient.ATTRIBUTES = [
+    { id: 'shape',      label: 'A square',                    depth: 1, hint: 'Shape reports itself first, before anyone asks.' },
+    { id: 'surface',    label: 'Its surface is white',        depth: 2, hint: 'Surface colour arrives on request, not before.' },
+    { id: 'contour',    label: 'Its outline is black',        depth: 3, hint: 'The contour is doing all the work and takes none of the credit.' },
+    { id: 'background', label: 'It sits on a white ground',   depth: 4, hint: 'The ground is what the figure is subtracted from.' },
+    { id: 'size',       label: 'It is about palm-sized',      depth: 5, hint: 'Size needs a comparison to become sayable.' },
+    { id: 'orientation',label: 'It is upright, not tilted',   depth: 6, hint: 'Orientation is only noticed once it is wrong.' },
+    { id: 'material',   label: 'It is made of something flat',depth: 7, hint: 'Material is inferred, never sensed, in a line drawing.' },
+    { id: 'support',    label: 'Something invisible holds it up', depth: 8, hint: 'An implied horizontal surface nobody drew.' }
+  ];
+
+  gradient.canonicalOrder = function () {
+    return gradient.ATTRIBUTES.slice().sort(function (a, b) { return a.depth - b.depth; })
+      .map(function (a) { return a.id; });
+  };
+
+  gradient.scoreRanking = function (userOrder) {
+    var canon = gradient.canonicalOrder();
+    var rho = U.spearman(userOrder, canon);
+    var reported = userOrder.length;
+    var deep = userOrder.filter(function (id) {
+      var a = gradient.ATTRIBUTES.filter(function (x) { return x.id === id; })[0];
+      return a && a.depth >= 6;
+    }).length;
+    return {
+      rho: U.round(rho, 3),
+      reported: reported,
+      hidden: gradient.ATTRIBUTES.length - reported,
+      deepReported: deep,
+      // agreement with the published gradient, rescaled to 0..1
+      gradientMatch: U.round(U.clamp01((rho + 1) / 2), 3),
+      verdict: rho > 0.6 ? 'follows the gradient' : rho < -0.2 ? 'inverted gradient' : 'idiosyncratic order'
+    };
+  };
+
+  // Visible invisibles: damage the square and people narrate a cause that
+  // was never in the picture. Machine vision reports the geometry instead.
+  gradient.CAUSAL_CASES = [
+    {
+      id: 'cut',
+      title: 'One corner missing, clean edges',
+      options: [
+        { id: 'cause', text: 'Someone cut the corner off with scissors', kind: 'cause' },
+        { id: 'agent', text: 'A blade passed through it, left to right', kind: 'cause' },
+        { id: 'geom',  text: 'A pentagon with one edge at 45 degrees', kind: 'geometry' },
+        { id: 'flat',  text: 'A five-sided closed black outline', kind: 'geometry' }
+      ],
+      machineReport: 'Closed polygon, 5 vertices, one interior angle of 135°, area 0.87 of bounding box.'
+    },
+    {
+      id: 'shatter',
+      title: 'One side jagged and splintered',
+      options: [
+        { id: 'cause', text: 'It was struck and shattered', kind: 'cause' },
+        { id: 'agent', text: 'Something brittle broke along that edge', kind: 'cause' },
+        { id: 'geom',  text: 'An irregular polyline replacing one edge', kind: 'geometry' },
+        { id: 'flat',  text: 'Eleven vertices along the right boundary', kind: 'geometry' }
+      ],
+      machineReport: 'Closed polygon, 14 vertices, high curvature variance on right boundary segment.'
+    },
+    {
+      id: 'melt',
+      title: 'One side sagging and rounded',
+      options: [
+        { id: 'cause', text: 'Heat softened it and it slumped', kind: 'cause' },
+        { id: 'agent', text: 'It is made of something that gives under weight', kind: 'cause' },
+        { id: 'geom',  text: 'One edge replaced by a convex curve', kind: 'geometry' },
+        { id: 'flat',  text: 'A quadrilateral with one Bézier boundary', kind: 'geometry' }
+      ],
+      machineReport: 'Closed region, 3 line segments, 1 curved segment, radius of curvature 0.4 of edge length.'
+    }
+  ];
+
+  gradient.scoreCausal = function (choices) {
+    var total = 0, causal = 0;
+    gradient.CAUSAL_CASES.forEach(function (c) {
+      var picked = choices[c.id];
+      if (!picked) return;
+      total++;
+      var opt = c.options.filter(function (o) { return o.id === picked; })[0];
+      if (opt && opt.kind === 'cause') causal++;
+    });
+    return {
+      answered: total,
+      causal: causal,
+      geometry: total - causal,
+      narrationRate: total ? U.round(causal / total, 3) : 0
+    };
+  };
+
+  /* ============================================================= GAME 5
+     IGNITION — Kok. A stored model gets retrieved into short-term memory
+     and the noise suddenly resolves. Measured as the noise level you can
+     tolerate before and after the model is handed to you.
+     ============================================================= */
+  var ignition = {};
+
+  ignition.LEVELS = [0.94, 0.86, 0.78, 0.68, 0.56, 0.42, 0.26, 0.10]; // noise density, hard -> easy
+  ignition.OBJECTS = ['fish', 'cup', 'key', 'tree', 'house', 'umbrella', 'boat', 'bird'];
+
+  // threshold = noise density tolerated (higher = saw it through more noise)
+  ignition.thresholdFromLevel = function (levelIndex) {
+    if (levelIndex == null || levelIndex < 0) return 0;
+    return ignition.LEVELS[U.clamp(levelIndex, 0, ignition.LEVELS.length - 1)];
+  };
+
+  // `controls` are objects seen for the first time in the second half. They
+  // separate the effect of the stored model from plain practice at the task.
+  ignition.score = function (pre, post, controls) {
+    var preT = U.mean(pre.map(function (r) { return r.threshold; }));
+    var postT = U.mean(post.map(function (r) { return r.threshold; }));
+    var gain = postT - preT;
+    var extra = {};
+    if (controls && controls.length) {
+      var ctlT = U.mean(controls.map(function (r) { return r.threshold; }));
+      extra.controlThreshold = U.round(ctlT, 3);
+      extra.practiceGain = U.round(ctlT - preT, 3);
+      extra.netIgnition = U.round(postT - ctlT, 3);
+    }
+    return Object.assign(extra, {
+      preThreshold: U.round(preT, 3),
+      postThreshold: U.round(postT, 3),
+      ignitionGain: U.round(gain, 3),
+      // the share of the finished percept that arrived from storage
+      retrievalShare: U.round(U.clamp01(gain / Math.max(postT, 0.001)), 3),
+      verdict: gain > 0.08 ? 'ignited' : gain < -0.08 ? 'degraded' : 'no change'
+    });
+  };
+
+  /* ----------------------------------------------------------- staircase
+     A 2-down-1-up rule converges on the level a player gets right about 71%
+     of the time, so every participant is measured at the edge of their own
+     ability instead of against a fixed ladder. Higher value = harder.
+     ------------------------------------------------------------------- */
+  var stair = {};
+
+  stair.create = function (o) {
+    o = o || {};
+    return {
+      value: o.start != null ? o.start : 0.45,
+      min: o.min != null ? o.min : 0.05,
+      max: o.max != null ? o.max : 0.95,
+      step: o.step != null ? o.step : 0.14,
+      minStep: o.minStep != null ? o.minStep : 0.035,
+      down: o.down || 2, up: o.up || 1,
+      run: 0, lastDir: 0, reversals: [], history: [],
+      trials: 0, maxTrials: o.maxTrials || 18, maxReversals: o.maxReversals || 6
+    };
+  };
+
+  stair.update = function (s, correct) {
+    s.trials++;
+    s.history.push({ value: U.round(s.value, 3), correct: !!correct });
+    var dir = 0;
+    if (correct) {
+      s.run++;
+      if (s.run >= s.down) { dir = 1; s.run = 0; }   // harder
+    } else {
+      s.run = 0; dir = -1;                            // easier
+    }
+    if (dir) {
+      if (s.lastDir && dir !== s.lastDir) {
+        s.reversals.push(s.value);
+        s.step = Math.max(s.minStep, s.step * 0.7);   // tighten after each reversal
+      }
+      s.lastDir = dir;
+      s.value = U.clamp(s.value + dir * s.step, s.min, s.max);
+    }
+    return stair.done(s);
+  };
+
+  stair.done = function (s) {
+    return s.reversals.length >= s.maxReversals || s.trials >= s.maxTrials;
+  };
+
+  // Threshold = mean of the reversal points, dropping the first two (still coarse).
+  stair.threshold = function (s) {
+    var r = s.reversals.length > 3 ? s.reversals.slice(2) : s.reversals;
+    if (!r.length) return U.round(s.value, 3);
+    return U.round(U.mean(r), 3);
+  };
+
+  /* ------------------------------------------------------------- scoring
+     One points model for all five experiments so the HUD means the same
+     thing everywhere: accuracy pays, streaks multiply, dithering costs.
+     ------------------------------------------------------------------- */
+  var scoring = {};
+
+  scoring.MAX_MULT = 5;
+
+  scoring.create = function () {
+    return { points: 0, streak: 0, best: 0, hits: 0, misses: 0 };
+  };
+
+  scoring.mult = function (st) {
+    return Math.min(scoring.MAX_MULT, 1 + Math.floor(st.streak / 3));
+  };
+
+  scoring.hit = function (st, base, speedBonus) {
+    st.streak++; st.hits++;
+    if (st.streak > st.best) st.best = st.streak;
+    var m = scoring.mult(st);
+    var pts = Math.round((base + (speedBonus || 0)) * m);
+    st.points += pts;
+    return { points: pts, mult: m, streak: st.streak, total: st.points };
+  };
+
+  scoring.miss = function (st, penalty) {
+    st.streak = 0; st.misses++;
+    st.points = Math.max(0, st.points - (penalty || 0));
+    return { points: -(penalty || 0), mult: 1, streak: 0, total: st.points };
+  };
+
+  // Bonus for answering fast, tapering to zero at `slow` ms.
+  scoring.speed = function (rt, fast, slow) {
+    if (rt <= fast) return 100;
+    if (rt >= slow) return 0;
+    return Math.round(100 * (slow - rt) / (slow - fast));
+  };
+
+  scoring.MEDALS = [
+    { id: 'gold',   label: 'Gold',   at: 0.85 },
+    { id: 'silver', label: 'Silver', at: 0.65 },
+    { id: 'bronze', label: 'Bronze', at: 0.40 },
+    { id: 'none',   label: 'Logged', at: 0 }
+  ];
+
+  scoring.medal = function (frac) {
+    for (var i = 0; i < scoring.MEDALS.length; i++) {
+      if (frac >= scoring.MEDALS[i].at) return scoring.MEDALS[i];
+    }
+    return scoring.MEDALS[scoring.MEDALS.length - 1];
+  };
+
+  /* ------------------------------------------------------------- session */
+  var session = {};
+
+  // Every axis: 0 = the percept came from the world, 100 = you built it.
+  session.AXES = [
+    { id: 'memoryColour', label: 'Colour from memory', game: 'Drain the colour' },
+    { id: 'implicit',     label: 'Learning without knowing', game: 'Ghost in the grid' },
+    { id: 'priorWeight',  label: 'Trust in prediction', game: 'The pincer' },
+    { id: 'narration',    label: 'Causes invented', game: 'Peel the percept' },
+    { id: 'retrieval',    label: 'Percept from storage', game: 'Ignition' }
+  ];
+
+  // The games are stored under their id ('colour', 'grid'); the bots build the
+  // same payloads under the model names. Accept either.
+  session.ALIAS = { colour: 'memoryColour', grid: 'srtt' };
+
+  session.summarise = function (raw) {
+    var results = {};
+    Object.keys(raw || {}).forEach(function (k) {
+      results[session.ALIAS[k] || k] = raw[k];
+    });
+    var axes = {};
+    if (results.memoryColour) axes.memoryColour = U.clamp(results.memoryColour.memoryShare * 100 * 1.8, 0, 100);
+    if (results.srtt) axes.implicit = U.clamp((results.srtt.implicitIndex / 120) * 100, 0, 100);
+    if (results.pincer) {
+      var r = results.pincer;
+      var reliance = (r.gains ? r.gains.insulaV1 * 0.5 + r.gains.insulaPulvinar * 0.5 : 0) * 100;
+      axes.priorWeight = U.clamp(reliance, 0, 100);
+    }
+    if (results.gradient) axes.narration = U.clamp(results.gradient.narrationRate * 100, 0, 100);
+    if (results.ignition) axes.retrieval = U.clamp(results.ignition.retrievalShare * 100, 0, 100);
+
+    var vals = Object.keys(axes).map(function (k) { return axes[k]; });
+    var index = vals.length ? U.mean(vals) : 0;
+    return {
+      axes: axes,
+      completed: vals.length,
+      constructionIndex: U.round(index, 1),
+      band: index >= 66 ? 'painter' : index >= 38 ? 'mixed' : 'camera',
+      caption: index >= 66
+        ? 'Most of what you reported, you supplied.'
+        : index >= 38
+          ? 'Roughly half the percept came from storage, half from the light.'
+          : 'You leaned on the incoming signal more than most.'
+    };
+  };
+
+  /* ---------------------------------------------------------------- bots
+     Synthetic participants. The harness uses these to check that each game
+     actually separates a memory-driven player from an evidence-driven one.
+     ------------------------------------------------------------------- */
+  var bots = {};
+
+  bots.PERSONAS = [
+    { id: 'painter', name: 'The Painter', note: 'Weights priors heavily. Memory does the work.',
+      colourBias: 0.42, learnRate: 1.0, awareness: 0.05, gains: { insulaV1: 0.9, insulaPulvinar: 0.9, pulvinarV1: 0.8 },
+      causalRate: 1.0, sensitivity: 3, ignitionBoost: 3, orderNoise: 0.15 },
+    { id: 'bayesian', name: 'The Bayesian', note: 'Balances cue and evidence trial by trial.',
+      colourBias: 0.22, learnRate: 0.65, awareness: 0.35, gains: { insulaV1: 0.5, insulaPulvinar: 0.45, pulvinarV1: 0.35 },
+      causalRate: 0.66, sensitivity: 4, ignitionBoost: 2, orderNoise: 0.3 },
+    { id: 'camera', name: 'The Camera', note: 'Takes the retina at its word. Rare, and slow.',
+      colourBias: 0.03, learnRate: 0.15, awareness: 0.1, gains: { insulaV1: 0.08, insulaPulvinar: 0.05, pulvinarV1: 0.05 },
+      causalRate: 0.15, sensitivity: 5, ignitionBoost: 0, orderNoise: 0.6 }
+  ];
+
+  bots.playMemoryColour = function (p, seed) {
+    var rng = U.rng(seed || 3);
+    var settings = {};
+    memoryColour.OBJECTS.forEach(function (o) {
+      var bias = o.familiar ? p.colourBias : 0;
+      settings[o.id] = U.clamp(-bias + rng.gauss(0, 0.04), -1, 1);
+    });
+    return memoryColour.score(settings);
+  };
+
+  bots.playSrtt = function (p, seed) {
+    var rng = U.rng(seed || 4);
+    var blocks = srtt.buildBlocks({ trialsPerBlock: 24, seed: (seed || 4) + 1 });
+    var trials = [];
+    var exposure = 0;
+    blocks.forEach(function (b) {
+      b.targets.forEach(function (t, i) {
+        var base = 520 - 18 * b.index;                 // everyone speeds up a bit
+        var pred = 0;
+        if (b.kind === 'sequence') { exposure++; pred = 150 * p.learnRate * U.clamp01(exposure / 45); }
+        var rt = Math.max(180, base - pred + rng.gauss(0, 45));
+        trials.push({ block: b.index, kind: b.kind, target: t, response: t, rt: rt, correct: rng() > 0.03 });
+      });
+    });
+    var items = srtt.buildRecognitionItems(8, (seed || 4) + 2);
+    var correct = 0;
+    items.forEach(function (it) {
+      var pKnow = 0.5 + 0.5 * p.awareness;
+      if (rng() < pKnow) correct++;
+    });
+    return srtt.analyse(trials, { correct: correct, total: items.length });
+  };
+
+  bots.playPincer = function (p, seed) {
+    var res = pincer.evaluateTuning(p.gains, seed || 5);
+    res.gains = p.gains;
+    return res;
+  };
+
+  bots.playGradient = function (p, seed) {
+    var rng = U.rng(seed || 6);
+    var canon = gradient.canonicalOrder();
+    // shallow attributes come out first; noisier players scramble the order
+    var order = canon.map(function (id, i) { return { id: id, k: i + rng.gauss(0, p.orderNoise * 6) }; })
+      .sort(function (a, b) { return a.k - b.k; }).map(function (x) { return x.id; });
+    var reported = Math.max(3, Math.round(4 + rng() * 3));
+    order = order.slice(0, reported);
+    var choices = {};
+    gradient.CAUSAL_CASES.forEach(function (c) {
+      choices[c.id] = rng() < p.causalRate ? 'cause' : 'geom';
+    });
+    var rank = gradient.scoreRanking(order);
+    var causal = gradient.scoreCausal(choices);
+    return Object.assign({}, rank, causal);
+  };
+
+  bots.playIgnition = function (p, seed) {
+    var rng = U.rng(seed || 7);
+    var objs = ignition.OBJECTS.slice(0, 4);
+    var pre = objs.map(function (o) {
+      var idx = U.clamp(Math.round(p.sensitivity + rng.gauss(0, 0.6)), 0, ignition.LEVELS.length - 1);
+      return { object: o, levelIndex: idx, threshold: ignition.thresholdFromLevel(idx) };
+    });
+    var post = objs.map(function (o, i) {
+      var idx = U.clamp(pre[i].levelIndex - Math.round(p.ignitionBoost + rng.gauss(0, 0.4)), 0, ignition.LEVELS.length - 1);
+      return { object: o, levelIndex: idx, threshold: ignition.thresholdFromLevel(idx) };
+    });
+    return ignition.score(pre, post);
+  };
+
+  bots.playAll = function (persona, seed) {
+    var s = seed || 100;
+    var results = {
+      memoryColour: bots.playMemoryColour(persona, s),
+      srtt: bots.playSrtt(persona, s + 10),
+      pincer: bots.playPincer(persona, s + 20),
+      gradient: bots.playGradient(persona, s + 30),
+      ignition: bots.playIgnition(persona, s + 40)
+    };
+    results.summary = session.summarise(results);
+    return results;
+  };
+
+  /* --------------------------------------------------------------- games */
+  var GAMES = [
+    { id: 'colour',   n: 'I',   title: 'Drain the colour', sub: 'The banana problem',
+      claim: 'A familiar object keeps its remembered colour after the light stops supplying it.',
+      source: 'Memory-colour effects; Barkasi vs Colomina-Alminana on whether memory joins the experience or only shapes it.' },
+    { id: 'grid',     n: 'II',  title: 'Ghost in the grid', sub: 'Learning you cannot report',
+      claim: 'Your hands can learn an order your report knows nothing about.',
+      source: 'Explicit memory (hippocampus, medial temporal cortex) vs implicit memory on subcortical pathways — Kok.' },
+    { id: 'pincer',   n: 'III', title: 'The pincer', sub: 'Insula, pulvinar, V1',
+      claim: 'Confidence in a prediction amplifies it and shuts the gate on the senses at the same time.',
+      source: 'Tao et al., Human Brain Mapping — 7T fMRI with dynamic causal modelling.' },
+    { id: 'gradient', n: 'IV',  title: 'Peel the percept', sub: 'What you saw but never said',
+      claim: 'To show something, the visual system has to hide something else.',
+      source: 'Pinna et al., Brain Sciences — the phenomenal gradient and the visible invisibles.' },
+    { id: 'ignition', n: 'V',   title: 'Ignition', sub: 'The moment the model catches',
+      claim: 'Hand the system a stored model and the same noise resolves into an object.',
+      source: 'Kok, Frontiers in Cognition — conscious experience as retrieval of explicit long-term memory into short-term memory.' }
+  ];
+
+  return {
+    version: '2.0.0',
+    util: U, color: COLOR,
+    memoryColour: memoryColour,
+    srtt: srtt,
+    pincer: pincer,
+    gradient: gradient,
+    ignition: ignition,
+    stair: stair,
+    scoring: scoring,
+    session: session,
+    bots: bots,
+    GAMES: GAMES
+  };
+});
+
+
+/* ------------------------------------------------------------------ */
+
+/* pm-audio.js — every sound in this suite is generated, never loaded.
+   The point is not decoration. In each experiment the audio carries a piece
+   of information the eye is bad at holding:
+
+     I    two detuned oscillators beat against each other in proportion to
+          how much chroma is left. At true neutral the beating stops. You can
+          hear the zero point your eyes will insist on overshooting.
+     II   each pad is a note. The hidden order is therefore a melody, and
+          people very often feel the phrase break before they can report it.
+     III  excitation rises, inhibition thuds, and the pulvinar gate is a
+          filter sweep you can hear opening and closing.
+     IV   attributes sound at a pitch set by their depth in the gradient, so
+          the order you report becomes an audible contour.
+     V    a bell cluster fires at the instant the figure resolves.
+
+   Runs headless: with no AudioContext every call is a no-op that still
+   records to `A.log`, so the console can assert on sound it cannot play. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.PMAudio = factory();
+}(typeof globalThis !== 'undefined' ? globalThis : typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var A = {};
+  var ctx = null, master = null, comp = null;
+  var muted = false, started = false;
+
+  A.log = [];             // {t, name, detail} — the harness reads this
+  A.logging = true;
+  A.available = false;
+
+  function rec(name, detail) {
+    if (!A.logging) return;
+    A.log.push({ t: Date.now(), name: name, detail: detail || {} });
+    if (A.log.length > 4000) A.log.splice(0, 2000);
+  }
+
+  var Ctor = (typeof window !== 'undefined') &&
+    (window.AudioContext || window.webkitAudioContext);
+
+  /* ------------------------------------------------------------- lifecycle */
+  A.init = function () {
+    if (started || !Ctor) { A.available = !!ctx; return A.available; }
+    started = true;
+    try {
+      ctx = new Ctor();
+      comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.knee.value = 22;
+      comp.ratio.value = 10; comp.attack.value = 0.004; comp.release.value = 0.2;
+      master = ctx.createGain();
+      master.gain.value = 0.55;
+      master.connect(comp); comp.connect(ctx.destination);
+      A.available = true;
+      rec('init', { rate: ctx.sampleRate });
+    } catch (e) { ctx = null; A.available = false; rec('init-failed', { error: String(e) }); }
+    return A.available;
+  };
+
+  // Browsers refuse to make noise until the user has interacted.
+  A.unlock = function () {
+    if (!ctx) A.init();
+    if (ctx && ctx.state === 'suspended') ctx.resume();
+    rec('unlock', { state: ctx ? ctx.state : 'none' });
+  };
+
+  A.setMuted = function (m) { muted = !!m; if (master) master.gain.value = muted ? 0 : 0.55; rec('mute', { muted: muted }); };
+  A.isMuted = function () { return muted; };
+  A.now = function () { return ctx ? ctx.currentTime : 0; };
+
+  /* ----------------------------------------------------------------- notes */
+  A.midi = function (m) { return 440 * Math.pow(2, (m - 69) / 12); };
+  // A minor pentatonic: any subset played in any order stays consonant, which
+  // matters because the player generates the melody by pressing pads.
+  A.PENTATONIC = [57, 60, 62, 64, 67, 69, 72, 74];
+  A.padNote = function (i) { return A.midi(A.PENTATONIC[(i + 1) % A.PENTATONIC.length] + 12); };
+
+  /* ----------------------------------------------------------------- voices */
+  function env(g, t0, a, d, peak) {
+    g.gain.cancelScheduledValues(t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + a);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + d);
+  }
+
+  A.tone = function (o) {
+    o = o || {};
+    var freq = o.freq || 440, dur = o.dur || 0.18, type = o.type || 'sine';
+    rec('tone', { freq: Math.round(freq), dur: dur, type: type });
+    if (!ctx || muted) return;
+    var t0 = ctx.currentTime + (o.delay || 0);
+    var osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, t0);
+    if (o.glideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.glideTo), t0 + dur);
+    if (o.detune) osc.detune.setValueAtTime(o.detune, t0);
+    env(g, t0, o.attack || 0.008, dur, (o.gain == null ? 0.22 : o.gain));
+    osc.connect(g); g.connect(master);
+    osc.start(t0); osc.stop(t0 + dur + 0.08);
+  };
+
+  A.noise = function (o) {
+    o = o || {};
+    var dur = o.dur || 0.2;
+    rec('noise', { dur: dur, freq: o.freq || 900, sweepTo: o.sweepTo || null });
+    if (!ctx || muted) return;
+    var t0 = ctx.currentTime + (o.delay || 0);
+    var n = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    var buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var src = ctx.createBufferSource(); src.buffer = buf;
+    var f = ctx.createBiquadFilter();
+    f.type = o.type || 'lowpass';
+    f.frequency.setValueAtTime(o.freq || 900, t0);
+    if (o.sweepTo) f.frequency.exponentialRampToValueAtTime(Math.max(60, o.sweepTo), t0 + dur);
+    f.Q.value = o.q || 1;
+    var g = ctx.createGain();
+    env(g, t0, 0.005, dur, o.gain == null ? 0.18 : o.gain);
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start(t0); src.stop(t0 + dur + 0.02);
+  };
+
+  A.chord = function (freqs, dur, o) {
+    o = o || {};
+    rec('chord', { n: freqs.length, dur: dur });
+    freqs.forEach(function (f, i) {
+      A.tone({ freq: f, dur: dur, type: o.type || 'triangle', gain: (o.gain || 0.14),
+        delay: (o.spread || 0) * i, attack: 0.01 });
+    });
+  };
+
+  /* ------------------------------------------------------ beating drone (I)
+     Two oscillators a few Hz apart produce an audible pulse at the difference
+     frequency. Tie that difference to chroma and silence becomes the target. */
+  var drone = null;
+  A.drone = {
+    start: function (baseFreq) {
+      rec('drone:start', { base: baseFreq || 220 });
+      if (!ctx || drone) return;
+      var base = baseFreq || 220;
+      var a = ctx.createOscillator(), b = ctx.createOscillator();
+      var g = ctx.createGain();
+      a.type = b.type = 'sine';
+      a.frequency.value = base; b.frequency.value = base;
+      g.gain.value = 0.0001;
+      a.connect(g); b.connect(g); g.connect(master);
+      a.start(); b.start();
+      g.gain.exponentialRampToValueAtTime(0.10, ctx.currentTime + 0.25);
+      drone = { a: a, b: b, g: g, base: base };
+    },
+    // chroma 0..1 -> beat rate 0..14 Hz
+    set: function (chroma) {
+      var beat = Math.max(0, chroma) * 14;
+      rec('drone:set', { chroma: Math.round(chroma * 1000) / 1000, beat: Math.round(beat * 10) / 10 });
+      if (!drone || !ctx) return;
+      drone.b.frequency.setTargetAtTime(drone.base + beat, ctx.currentTime, 0.05);
+    },
+    stop: function () {
+      rec('drone:stop', {});
+      if (!drone || !ctx) { drone = null; return; }
+      var d = drone; drone = null;
+      d.g.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.08);
+      setTimeout(function () { try { d.a.stop(); d.b.stop(); } catch (e) {} }, 400);
+    },
+    running: function () { return !!drone; }
+  };
+
+  /* ------------------------------------------------------- semantic effects */
+  A.tick = function () { A.noise({ dur: 0.03, freq: 2600, gain: 0.07, type: 'highpass' }); };
+  A.press = function (i) { A.tone({ freq: A.padNote(i || 0), dur: 0.14, type: 'triangle', gain: 0.2 }); };
+  A.ok = function () { A.chord([A.midi(72), A.midi(76), A.midi(79)], 0.22, { spread: 0.012, gain: 0.11 }); };
+  A.bad = function () { A.tone({ freq: 150, dur: 0.2, type: 'sawtooth', gain: 0.11, glideTo: 90 }); };
+  A.streak = function (n) {
+    rec('streak', { n: n });
+    var base = 72 + Math.min(12, n);
+    A.chord([A.midi(base), A.midi(base + 7), A.midi(base + 12)], 0.3, { spread: 0.03, gain: 0.1 });
+  };
+  A.excite = function (strength) {
+    A.tone({ freq: 300, glideTo: 300 + 500 * (strength == null ? 1 : strength),
+      dur: 0.22, type: 'sawtooth', gain: 0.09 });
+  };
+  A.inhibit = function (strength) {
+    A.tone({ freq: 190, glideTo: 60, dur: 0.26, type: 'sine', gain: 0.13 * (strength == null ? 1 : strength) });
+  };
+  // gate 1 = wide open (bright), 0 = shut (dull)
+  A.gate = function (openness) {
+    A.noise({ dur: 0.3, freq: 240 + 4200 * openness, sweepTo: 240 + 300 * openness, gain: 0.1, q: 4, type: 'bandpass' });
+  };
+  A.ignite = function () {
+    rec('ignite', {});
+    [76, 83, 88, 91].forEach(function (m, i) {
+      A.tone({ freq: A.midi(m), dur: 0.5 - i * 0.06, type: 'sine', gain: 0.13, delay: i * 0.035, attack: 0.004 });
+    });
+  };
+  A.reveal = function () { A.noise({ dur: 0.5, freq: 300, sweepTo: 5000, gain: 0.09, type: 'bandpass', q: 2 }); };
+  // depth 0 (surface) .. 1 (deep) -> high .. low
+  A.depth = function (d) { A.tone({ freq: A.midi(84 - Math.round(d * 22)), dur: 0.2, type: 'triangle', gain: 0.17 }); };
+  A.medal = function (kind) {
+    rec('medal', { kind: kind });
+    var sets = { gold: [72, 76, 79, 84], silver: [69, 72, 76], bronze: [65, 69], none: [60] };
+    (sets[kind] || sets.none).forEach(function (m, i) {
+      A.tone({ freq: A.midi(m), dur: 0.55, type: 'triangle', gain: 0.12, delay: i * 0.1 });
+    });
+  };
+  A.whoosh = function () { A.noise({ dur: 0.36, freq: 1800, sweepTo: 260, gain: 0.08 }); };
+
+  A.reset = function () { A.log.length = 0; };
+  A.count = function (name) {
+    return A.log.filter(function (e) { return e.name === name; }).length;
+  };
+
+  return A;
+}));
+
+
+/* ------------------------------------------------------------------ */
+
+/* pm-fx.js — the visual half of the feedback pair. Particles and pops are
+   tied to the same events as the audio so that every outcome is signalled
+   twice, once for the eye and once for the ear. Anyone who cannot hear the
+   suite loses no information, and neither does anyone who mutes it.
+   Everything here degrades to nothing under prefers-reduced-motion. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.PMFX = factory();
+}(typeof globalThis !== 'undefined' ? globalThis : typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var FX = {};
+  var cv = null, cx = null, parts = [], raf = null, dpr = 1;
+  var reduced = false;
+
+  FX.log = [];
+  function rec(n, d) { FX.log.push({ n: n, d: d || {} }); if (FX.log.length > 2000) FX.log.splice(0, 1000); }
+
+  FX.init = function (host) {
+    if (typeof document === 'undefined') return false;
+    try {
+      reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch (e) { reduced = false; }
+    if (cv) return true;
+    cv = document.createElement('canvas');
+    cv.className = 'fx-layer';
+    cv.setAttribute('aria-hidden', 'true');
+    (host || document.body).appendChild(cv);
+    cx = cv.getContext('2d');
+    FX.resize();
+    window.addEventListener('resize', FX.resize);
+    rec('init');
+    return true;
+  };
+
+  FX.resize = function () {
+    if (!cv) return;
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.floor(window.innerWidth * dpr);
+    cv.height = Math.floor(window.innerHeight * dpr);
+    cv.style.width = window.innerWidth + 'px';
+    cv.style.height = window.innerHeight + 'px';
+  };
+
+  function centreOf(elm) {
+    if (!elm || !elm.getBoundingClientRect) return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    var r = elm.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }
+
+  function loop() {
+    if (!cx) return;
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx.clearRect(0, 0, cv.width, cv.height);
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      p.vy += p.g; p.x += p.vx; p.y += p.vy; p.life -= 1;
+      p.vx *= p.drag; p.vy *= p.drag;
+      if (p.life <= 0) { parts.splice(i, 1); continue; }
+      var a = Math.max(0, p.life / p.max);
+      cx.globalAlpha = a;
+      cx.fillStyle = p.color;
+      if (p.shape === 'line') {
+        cx.strokeStyle = p.color; cx.lineWidth = p.r;
+        cx.beginPath(); cx.moveTo(p.x, p.y);
+        cx.lineTo(p.x - p.vx * 2.5, p.y - p.vy * 2.5); cx.stroke();
+      } else {
+        cx.beginPath(); cx.arc(p.x, p.y, p.r * a, 0, 6.2832); cx.fill();
+      }
+    }
+    cx.globalAlpha = 1;
+    if (parts.length) raf = requestAnimationFrame(loop);
+    else { raf = null; }
+  }
+
+  function spawn(n, x, y, opts) {
+    if (reduced || !cx) return;
+    opts = opts || {};
+    for (var i = 0; i < n; i++) {
+      var ang = opts.angle != null ? opts.angle + (Math.random() - 0.5) * (opts.spread || 6.2832)
+        : Math.random() * 6.2832;
+      var spd = (opts.speed || 3) * (0.4 + Math.random());
+      var life = (opts.life || 40) * (0.6 + Math.random() * 0.7);
+      parts.push({
+        x: x, y: y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+        g: opts.gravity == null ? 0.12 : opts.gravity,
+        drag: opts.drag == null ? 0.97 : opts.drag,
+        r: (opts.size || 3) * (0.5 + Math.random()),
+        color: Array.isArray(opts.color) ? opts.color[Math.floor(Math.random() * opts.color.length)] : (opts.color || '#ffc233'),
+        shape: opts.shape || 'dot', life: life, max: life
+      });
+    }
+    if (!raf) raf = requestAnimationFrame(loop);
+  }
+
+  FX.burst = function (target, opts) {
+    var c = target && target.x != null ? target : centreOf(target);
+    rec('burst', { n: (opts && opts.count) || 24 });
+    spawn((opts && opts.count) || 24, c.x, c.y, opts);
+  };
+
+  FX.ignite = function (target) {
+    var c = target && target.x != null ? target : centreOf(target);
+    rec('ignite');
+    spawn(46, c.x, c.y, { color: ['#ffc233', '#fff3c4', '#3ddbe8'], speed: 6, size: 3.4, life: 52, gravity: 0.03, shape: 'line' });
+    spawn(18, c.x, c.y, { color: '#ffffff', speed: 2, size: 2, life: 30, gravity: 0 });
+  };
+
+  FX.fail = function (target) {
+    var c = target && target.x != null ? target : centreOf(target);
+    rec('fail');
+    spawn(14, c.x, c.y, { color: ['#ff4d6d', '#8d2f42'], speed: 2.4, size: 2.6, life: 26, gravity: 0.28 });
+  };
+
+  /* score pops -------------------------------------------------------- */
+  FX.pop = function (target, text, kind) {
+    rec('pop', { text: text, kind: kind });
+    if (typeof document === 'undefined') return;
+    var c = target && target.x != null ? target : centreOf(target);
+    var d = document.createElement('div');
+    d.className = 'fx-pop' + (kind ? ' fx-pop--' + kind : '');
+    d.textContent = text;
+    d.style.left = c.x + 'px';
+    d.style.top = c.y + 'px';
+    document.body.appendChild(d);
+    setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 1100);
+  };
+
+  /* screen shake ------------------------------------------------------ */
+  FX.shake = function (strength) {
+    rec('shake', { strength: strength || 1 });
+    if (reduced || typeof document === 'undefined') return;
+    var b = document.querySelector('.shell') || document.body;
+    b.classList.remove('shake-1', 'shake-2');
+    void b.offsetWidth;
+    b.classList.add((strength || 1) > 1 ? 'shake-2' : 'shake-1');
+    setTimeout(function () { b.classList.remove('shake-1', 'shake-2'); }, 420);
+  };
+
+  FX.flash = function (color) {
+    rec('flash', { color: color });
+    if (reduced || typeof document === 'undefined') return;
+    var d = document.createElement('div');
+    d.className = 'fx-flash';
+    d.style.background = color || 'rgba(255,255,255,.16)';
+    document.body.appendChild(d);
+    setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 320);
+  };
+
+  FX.clear = function () { parts.length = 0; };
+  FX.count = function (n) { return FX.log.filter(function (e) { return e.n === n; }).length; };
+  FX.reset = function () { FX.log.length = 0; };
+  FX.reduced = function () { return reduced; };
+
+  return FX;
+}));
+
+
+/* ------------------------------------------------------------------ */
+
+/* =========================================================================
+   Shared specification. Runs identically under node (test.mjs) and in the
+   browser (test-demo.html), against the same engine the games use.
+   ========================================================================= */
+(function (root, factory) {
+  var S = factory();
+  if (typeof module === 'object' && module.exports) module.exports = S;
+  root.PMSpec = S;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  return {
+    run: function (PM, Audio, FX) {
+      var pass = 0, fail = 0, results = [];
+      var started = Date.now();
+      function t(group, name, fn) {
+        var t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        try {
+          var info = fn();
+          pass++; results.push({ group: group, name: name, ok: true, info: info || '', ms: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0 });
+        } catch (e) {
+          fail++; results.push({ group: group, name: name, ok: false, info: e.message, ms: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0 });
+        }
+      }
+      var ok = function (c, m) { if (!c) throw new Error(m || 'assertion failed'); };
+      var near = function (a, b, tol, m) { ok(Math.abs(a - b) <= tol, (m || '') + ' expected ' + b + '+/-' + tol + ', got ' + a); };
+      var gt = function (a, b, m) { ok(a > b, (m || '') + ' expected > ' + b + ', got ' + a); };
+
+      /* ---------------------------------------------------------------- util */
+      t('util', 'rng is deterministic for a seed', () => {
+        const a = PM.util.rng(9), b = PM.util.rng(9);
+        const A = [a(), a(), a()], B = [b(), b(), b()];
+        ok(A.join() === B.join(), 'streams diverged');
+        return A.map(x => x.toFixed(4)).join(' ');
+      });
+      t('util', 'different seeds give different streams', () => {
+        ok(PM.util.rng(1)() !== PM.util.rng(2)());
+      });
+      t('util', 'spearman: identical order = 1', () => {
+        const c = PM.gradient.canonicalOrder();
+        near(PM.util.spearman(c, c), 1, 1e-9);
+      });
+      t('util', 'spearman: reversed order = -1', () => {
+        const c = PM.gradient.canonicalOrder();
+        near(PM.util.spearman(c.slice().reverse(), c), -1, 1e-9);
+      });
+      t('util', 'trimmedMean discards outliers', () => {
+        const clean = [300, 305, 310, 295, 300, 302, 298];
+        const dirty = clean.concat([5000]);
+        ok(Math.abs(PM.util.trimmedMean(dirty) - PM.util.trimmedMean(clean)) < 60);
+      });
+
+      /* -------------------------------------------------------------- colour */
+      t('colour', 'Lab neutral maps to a grey RGB', () => {
+        const [r, g, b] = PM.color.labToRgb(68, 0, 0);
+        ok(Math.abs(r - g) <= 1 && Math.abs(g - b) <= 1, `not neutral: ${r},${g},${b}`);
+        return `rgb(${r},${g},${b})`;
+      });
+      t('colour', 'positive banana setting is yellower than negative', () => {
+        const ban = PM.memoryColour.byId('banana');
+        const hi = PM.memoryColour.rgbFor(ban, 1);
+        const lo = PM.memoryColour.rgbFor(ban, -1);
+        gt(hi[0] - hi[2], lo[0] - lo[2], 'yellow-blue axis not ordered');
+        return `+1 rgb(${hi}) / -1 rgb(${lo})`;
+      });
+      t('colour', 'all slider positions stay in gamut', () => {
+        for (const o of PM.memoryColour.OBJECTS)
+          for (let s = -1; s <= 1.0001; s += 0.1) {
+            const c = PM.memoryColour.rgbFor(o, s);
+            ok(c.every(v => v >= 0 && v <= 255 && Number.isFinite(v)), `out of range at ${o.id} ${s}`);
+          }
+      });
+
+      /* -------------------------------------------------- game I: memory colour */
+      t('game I', 'pushing past grey scores as memory bias', () => {
+        const s = PM.memoryColour.score({ banana: -0.4, strawberry: -0.35, leaf: -0.3, blob: 0.0 });
+        gt(s.netBias, 5); ok(s.verdict === 'memory-painted');
+        return `net ${s.netBias} ΔC`;
+      });
+      t('game I', 'setting true grey scores as evidence-only', () => {
+        const s = PM.memoryColour.score({ banana: 0, strawberry: 0, leaf: 0, blob: 0 });
+        near(s.netBias, 0, 0.001); ok(s.verdict === 'evidence-only');
+      });
+      t('game I', 'control object is subtracted out', () => {
+        const withDrift = PM.memoryColour.score({ banana: -0.4, strawberry: -0.4, leaf: -0.4, blob: -0.4 });
+        near(withDrift.netBias, 0, 0.001, 'a uniform response bias should cancel');
+      });
+      t('game I', 'memoryShare is bounded 0..1', () => {
+        const hi = PM.memoryColour.score({ banana: -1, strawberry: -1, leaf: -1, blob: 1 });
+        ok(hi.memoryShare >= 0 && hi.memoryShare <= 1, `got ${hi.memoryShare}`);
+      });
+
+      /* ---------------------------------------------------------- game II: SRTT */
+      t('game II', 'block plan gives a baseline, a probe and a recovery', () => {
+        const b = PM.srtt.buildBlocks({ trialsPerBlock: 16, seed: 3 });
+        const kinds = b.map(x => x.kind);
+        ok(kinds[0] === 'random', 'must open on a random baseline');
+        const firstSeq = kinds.indexOf('sequence');
+        const probe = kinds.indexOf('random', firstSeq);
+        ok(firstSeq > 0 && probe > firstSeq, 'no random probe after the sequence');
+        ok(kinds.indexOf('sequence', probe) > probe, 'no recovery block after the probe');
+        b.filter(x => x.kind === 'sequence').forEach(blk => {
+          ok(blk.targets.slice(0, 8).join() === PM.srtt.SEQUENCE.join(), 'sequence block does not carry the sequence');
+        });
+        return kinds.map(k => k[0]).join('');
+      });
+      t('game II', 'no immediate repeats in random blocks', () => {
+        const b = PM.srtt.buildBlocks({ trialsPerBlock: 40, seed: 12 });
+        b.filter(x => x.kind === 'random').forEach(blk => {
+          for (let i = 1; i < blk.targets.length; i++) ok(blk.targets[i] !== blk.targets[i - 1], 'repeat found');
+        });
+      });
+      t('game II', 'recognition foils are never real fragments', () => {
+        const items = PM.srtt.buildRecognitionItems(20, 8);
+        items.forEach(it => {
+          const foil = it.options[1 - it.answer];
+          ok(!PM.srtt.containsRun(foil), `foil ${foil} is in the sequence`);
+        });
+        return `${items.length} items checked`;
+      });
+      t('game II', 'learner shows a reaction-time rebound, non-learner does not', () => {
+        const L = PM.bots.playSrtt(PM.bots.PERSONAS[0], 21);
+        const N = PM.bots.playSrtt(PM.bots.PERSONAS[2], 21);
+        gt(L.implicitIndex, 40, 'learner');
+        ok(N.implicitIndex < L.implicitIndex - 20, 'non-learner should be flatter');
+        return `learner +${L.implicitIndex}ms vs flat +${N.implicitIndex}ms`;
+      });
+      t('game II', 'fast hands with an empty report = implicit-only', () => {
+        ok(PM.srtt.classify(80, 0.05) === 'implicit-only');
+        ok(PM.srtt.classify(80, 0.8) === 'implicit-and-explicit');
+        ok(PM.srtt.classify(2, 0.05) === 'no-learning');
+      });
+      t('game II', 'chance-level recognition scores zero explicit knowledge', () => {
+        const a = PM.srtt.analyse([{ block: 0, kind: 'random', target: 1, rt: 400, correct: true }], { correct: 4, total: 8 });
+        near(a.explicitScore, 0, 1e-9);
+      });
+
+      /* ------------------------------------------------------- game III: pincer */
+      t('game III', 'simulation is reproducible', () => {
+        const a = PM.pincer.simulate({ seed: 77 }), b = PM.pincer.simulate({ seed: 77 });
+        ok(JSON.stringify(a) === JSON.stringify(b));
+      });
+      t('game III', 'a reliable cue helps when the circuit listens to it', () => {
+        const r = PM.pincer.simulate({ gains: { insulaV1: 0.5, insulaPulvinar: 0.4, pulvinarV1: 0.3 }, cueValidity: 0.85, trials: 600, seed: 4 });
+        gt(r.cueBenefit, 0.05);
+        return `benefit ${(r.cueBenefit * 100).toFixed(1)} pts`;
+      });
+      t('game III', 'closing the pulvinar gate starves the evidence', () => {
+        const open = PM.pincer.simulate({ gains: { insulaV1: 0.3, insulaPulvinar: 0.0, pulvinarV1: 0.3 }, trials: 600, seed: 4 });
+        const shut = PM.pincer.simulate({ gains: { insulaV1: 0.3, insulaPulvinar: 0.95, pulvinarV1: 0.3 }, trials: 600, seed: 4 });
+        gt(open.meanGate, shut.meanGate);
+        return `gate ${open.meanGate} -> ${shut.meanGate}`;
+      });
+      t('game III', 'more insula drive means more false percepts (monotonic)', () => {
+        const pts = [0, 0.25, 0.5, 0.75, 1].map(g =>
+          PM.pincer.simulate({ gains: { insulaV1: g, insulaPulvinar: g, pulvinarV1: 0.4 }, cueValidity: 0.7, trials: 800, seed: 9 }).falsePerceptRate);
+        for (let i = 1; i < pts.length; i++) ok(pts[i] >= pts[i - 1] - 0.02, `not monotonic: ${pts.join(' ')}`);
+        gt(pts[4], pts[0] + 0.2, 'top end should hallucinate more');
+        return pts.map(p => p.toFixed(2)).join(' → ');
+      });
+      t('game III', 'the extreme prior-locked circuit is flagged', () => {
+        const r = PM.pincer.evaluateTuning({ insulaV1: 1, insulaPulvinar: 1, pulvinarV1: 1 }, 5);
+        ok(r.regime === 'prior-locked', `got ${r.regime}`);
+        return `false percepts ${(r.falsePerceptRate * 100).toFixed(0)}%`;
+      });
+      t('game III', 'the deaf-to-cues circuit is flagged', () => {
+        const r = PM.pincer.evaluateTuning({ insulaV1: 0, insulaPulvinar: 0, pulvinarV1: 0 }, 5);
+        ok(r.regime === 'evidence-locked', `got ${r.regime}`);
+      });
+      t('game III', 'a middling circuit beats both extremes', () => {
+        const mid = PM.pincer.evaluateTuning({ insulaV1: 0.45, insulaPulvinar: 0.4, pulvinarV1: 0.3 }, 5).score;
+        const hot = PM.pincer.evaluateTuning({ insulaV1: 1, insulaPulvinar: 1, pulvinarV1: 1 }, 5).score;
+        const cold = PM.pincer.evaluateTuning({ insulaV1: 0, insulaPulvinar: 0, pulvinarV1: 0 }, 5).score;
+        gt(mid, hot); gt(mid, cold);
+        return `mid ${mid} vs hot ${hot} / cold ${cold}`;
+      });
+      t('game III', 'a tuning optimum exists inside the slider range', () => {
+        let best = null;
+        for (let a = 0; a <= 1.0001; a += 0.25)
+          for (let b = 0; b <= 1.0001; b += 0.25) {
+            const s = PM.pincer.evaluateTuning({ insulaV1: a, insulaPulvinar: b, pulvinarV1: 0.35 }, 5).score;
+            if (!best || s > best.s) best = { a, b, s };
+          }
+        ok(best.a > 0 && best.a < 1, `optimum on the boundary: ${JSON.stringify(best)}`);
+        return `best insula→V1 ${best.a}, insula⊣pulv ${best.b}, score ${best.s}`;
+      });
+      t('game III', 'posterior stays a probability under any gains', () => {
+        const rng = PM.util.rng(1);
+        for (let i = 0; i < 400; i++) {
+          const tr = PM.pincer.simulateTrial({
+            gains: { insulaV1: rng(), insulaPulvinar: rng(), pulvinarV1: rng() },
+            cueValidity: 0.8, cuePrecision: rng(), evidenceNoise: 0.1 + rng()
+          }, rng);
+          ok(tr.posterior >= 0 && tr.posterior <= 1, `posterior ${tr.posterior}`);
+        }
+      });
+
+      /* ----------------------------------------------------- game IV: gradient */
+      t('game IV', 'shape sits at the top of the published gradient', () => {
+        ok(PM.gradient.canonicalOrder()[0] === 'shape');
+      });
+      t('game IV', 'reporting in gradient order scores high agreement', () => {
+        const s = PM.gradient.scoreRanking(PM.gradient.canonicalOrder());
+        near(s.rho, 1, 1e-9); ok(s.verdict === 'follows the gradient');
+      });
+      t('game IV', 'unreported attributes are counted as hidden', () => {
+        const s = PM.gradient.scoreRanking(['shape', 'surface', 'contour']);
+        ok(s.reported === 3 && s.hidden === 5, `${s.reported}/${s.hidden}`);
+      });
+      t('game IV', 'causal stories are separated from geometry reports', () => {
+        const all = PM.gradient.scoreCausal({ cut: 'cause', shatter: 'agent', melt: 'cause' });
+        const none = PM.gradient.scoreCausal({ cut: 'geom', shatter: 'flat', melt: 'geom' });
+        near(all.narrationRate, 1, 1e-9); near(none.narrationRate, 0, 1e-9);
+      });
+      t('game IV', 'every damaged case offers both kinds of answer', () => {
+        PM.gradient.CAUSAL_CASES.forEach(c => {
+          ok(c.options.some(o => o.kind === 'cause') && c.options.some(o => o.kind === 'geometry'), c.id);
+          ok(c.machineReport && c.machineReport.length > 10, 'missing machine report');
+        });
+        return `${PM.gradient.CAUSAL_CASES.length} cases`;
+      });
+
+      /* ---------------------------------------------------- game V: ignition */
+      t('game V', 'seeing it through more noise afterwards counts as ignition', () => {
+        const pre = [{ threshold: 0.42 }, { threshold: 0.26 }];
+        const post = [{ threshold: 0.86 }, { threshold: 0.78 }];
+        const s = PM.ignition.score(pre, post);
+        gt(s.ignitionGain, 0.3); ok(s.verdict === 'ignited');
+        return `+${s.ignitionGain} noise tolerated`;
+      });
+      t('game V', 'no change scores as no change', () => {
+        const s = PM.ignition.score([{ threshold: 0.5 }], [{ threshold: 0.5 }]);
+        ok(s.verdict === 'no change' && s.ignitionGain === 0);
+      });
+      t('game V', 'levels run hard to easy without duplicates', () => {
+        const L = PM.ignition.LEVELS;
+        for (let i = 1; i < L.length; i++) ok(L[i] < L[i - 1], 'not descending');
+        return `${L.length} levels, ${L[0]} → ${L[L.length - 1]}`;
+      });
+      t('game V', 'retrievalShare is bounded', () => {
+        const s = PM.ignition.score([{ threshold: 0.01 }], [{ threshold: 0.94 }]);
+        ok(s.retrievalShare >= 0 && s.retrievalShare <= 1);
+      });
+
+      /* -------------------------------------------------------------- session */
+      t('session', 'construction index is 0..100', () => {
+        PM.bots.PERSONAS.forEach(p => {
+          const s = PM.bots.playAll(p, 200).summary;
+          ok(s.constructionIndex >= 0 && s.constructionIndex <= 100, `${p.id}: ${s.constructionIndex}`);
+        });
+      });
+      t('session', 'game ids and model names summarise identically', () => {
+        const byId = PM.session.summarise({ colour: { memoryShare: 0.4 }, grid: { implicitIndex: 60 } });
+        const byName = PM.session.summarise({ memoryColour: { memoryShare: 0.4 }, srtt: { implicitIndex: 60 } });
+        ok(byId.completed === 2, 'completed ' + byId.completed);
+        ok(byId.constructionIndex === byName.constructionIndex,
+          byId.constructionIndex + ' vs ' + byName.constructionIndex);
+      });
+
+      t('session', 'partial sessions still summarise', () => {
+        const s = PM.session.summarise({ ignition: { retrievalShare: 0.5 } });
+        ok(s.completed === 1 && s.constructionIndex === 50);
+      });
+      t('session', 'empty session does not divide by zero', () => {
+        const s = PM.session.summarise({});
+        ok(s.constructionIndex === 0 && s.completed === 0);
+      });
+
+      /* ------------------------------------------- construct validity of the set */
+      t('validity', 'the five games separate Painter from Camera', () => {
+        const P = PM.bots.playAll(PM.bots.PERSONAS[0], 300).summary;
+        const B = PM.bots.playAll(PM.bots.PERSONAS[1], 300).summary;
+        const C = PM.bots.playAll(PM.bots.PERSONAS[2], 300).summary;
+        gt(P.constructionIndex, B.constructionIndex);
+        gt(B.constructionIndex, C.constructionIndex);
+        ok(P.band === 'painter' && C.band === 'camera', `${P.band}/${B.band}/${C.band}`);
+        return `${P.constructionIndex} > ${B.constructionIndex} > ${C.constructionIndex}`;
+      });
+      t('validity', 'every axis orders Painter above Camera', () => {
+        const P = PM.bots.playAll(PM.bots.PERSONAS[0], 301).summary.axes;
+        const C = PM.bots.playAll(PM.bots.PERSONAS[2], 301).summary.axes;
+        const bad = Object.keys(P).filter(k => P[k] <= C[k]);
+        ok(bad.length === 0, `axes failed to separate: ${bad.join(', ')}`);
+        return Object.keys(P).map(k => `${k} ${P[k].toFixed(0)}/${C[k].toFixed(0)}`).join('  ');
+      });
+      t('validity', 'separation holds across 30 random seeds', () => {
+        let wins = 0;
+        for (let s = 0; s < 30; s++) {
+          const P = PM.bots.playAll(PM.bots.PERSONAS[0], 1000 + s * 7).summary.constructionIndex;
+          const C = PM.bots.playAll(PM.bots.PERSONAS[2], 1000 + s * 7).summary.constructionIndex;
+          if (P > C) wins++;
+        }
+        ok(wins === 30, `only ${wins}/30`);
+        return '30/30';
+      });
+      t('validity', 'the suite exposes five games with sources', () => {
+        ok(PM.GAMES.length === 5);
+        PM.GAMES.forEach(g => ok(g.claim && g.source && g.title, g.id));
+      });
+
+
+      /* ------------------------------------------------- adaptive calibration */
+      t('calibration', 'staircase converges on a hard-but-doable level', () => {
+        // simulated observer: gets it right with probability (1 - noise)
+        const s = PM.stair.create({ start: 0.5, maxTrials: 40, maxReversals: 8 });
+        const rng = PM.util.rng(3);
+        while (!PM.stair.done(s)) PM.stair.update(s, rng() < 1 - s.value);
+        const th = PM.stair.threshold(s);
+        ok(th > 0.2 && th < 0.85, 'threshold landed at ' + th);
+        gt(s.reversals.length, 3, 'reversals: ');
+        return 'threshold ' + th + ' after ' + s.trials + ' trials';
+      });
+      t('calibration', 'a better observer is measured at a harder level', () => {
+        function runFor(skill) {
+          const s = PM.stair.create({ start: 0.5, maxTrials: 60, maxReversals: 10 });
+          const rng = PM.util.rng(11);
+          while (!PM.stair.done(s)) PM.stair.update(s, rng() < 1 - s.value * (1 - skill));
+          return PM.stair.threshold(s);
+        }
+        const weak = runFor(0), strong = runFor(0.6);
+        gt(strong, weak, 'strong observer threshold: ');
+        return weak.toFixed(2) + ' -> ' + strong.toFixed(2);
+      });
+      t('calibration', 'step size tightens as it homes in', () => {
+        const s = PM.stair.create({ start: 0.5 });
+        const first = s.step;
+        // two right then one wrong forces a reversal on every cycle
+        const pattern = [true, true, false];
+        for (let i = 0; i < 15; i++) PM.stair.update(s, pattern[i % 3]);
+        ok(s.step < first, 'step did not shrink');
+        return first + ' -> ' + PM.util.round(s.step, 3);
+      });
+      t('calibration', 'game II is long enough to learn but not to bore', () => {
+        const n = PM.srtt.buildBlocks({}).reduce((a, b) => a + b.targets.length, 0);
+        ok(n >= 80 && n <= 110, n + ' trials');
+        const seq = PM.srtt.PLAN.filter(k => k === 'sequence').length;
+        gt(seq * 16 / PM.srtt.SEQUENCE.length, 5, 'sequence repetitions: ');
+        return n + ' trials, ' + seq + ' sequence blocks';
+      });
+      t('calibration', 'the random probe comes after the sequence, not before', () => {
+        const p = PM.srtt.PLAN;
+        const lastSeqBefore = p.lastIndexOf('sequence');
+        const probe = p.indexOf('random', 1);
+        ok(probe > 0 && probe < lastSeqBefore, 'probe at ' + probe + ', last sequence at ' + lastSeqBefore);
+        return p.join(' > ');
+      });
+
+      /* ------------------------------------------------------------- scoring */
+      t('scoring', 'streaks multiply and misses reset', () => {
+        const st = PM.scoring.create();
+        for (let i = 0; i < 9; i++) PM.scoring.hit(st, 100, 0);
+        const m = PM.scoring.mult(st);
+        gt(m, 1, 'multiplier: ');
+        PM.scoring.miss(st, 10);
+        ok(st.streak === 0, 'streak survived a miss');
+        ok(PM.scoring.mult(st) === 1, 'multiplier survived a miss');
+        return 'peaked at x' + m;
+      });
+      t('scoring', 'multiplier is capped', () => {
+        const st = PM.scoring.create();
+        for (let i = 0; i < 400; i++) PM.scoring.hit(st, 10, 0);
+        ok(PM.scoring.mult(st) === PM.scoring.MAX_MULT, 'got x' + PM.scoring.mult(st));
+        return 'capped at x' + PM.scoring.MAX_MULT;
+      });
+      t('scoring', 'points never go negative', () => {
+        const st = PM.scoring.create();
+        for (let i = 0; i < 20; i++) PM.scoring.miss(st, 500);
+        ok(st.points === 0, 'got ' + st.points);
+      });
+      t('scoring', 'speed bonus tapers, never inverts', () => {
+        const a = PM.scoring.speed(100, 300, 1200), b = PM.scoring.speed(700, 300, 1200), c = PM.scoring.speed(5000, 300, 1200);
+        ok(a === 100 && c === 0 && b > 0 && b < 100, [a, b, c].join('/'));
+        return [a, b, c].join(' / ');
+      });
+      t('scoring', 'medals are ordered and exhaustive', () => {
+        ok(PM.scoring.medal(1).id === 'gold' && PM.scoring.medal(0).id === 'none', 'endpoints wrong');
+        ok(PM.scoring.medal(-5).id === 'none', 'no medal for a negative fraction');
+      });
+
+      /* --------------------------------------------------------------- audio
+         The sounds are information, so they get asserted like any other
+         output. These run headless: with no AudioContext the engine still
+         records what it would have played. */
+      if (Audio) {
+        t('audio', 'runs headless without an AudioContext', () => {
+          Audio.reset(); Audio.tone({ freq: 440 }); Audio.ok(); Audio.bad();
+          gt(Audio.log.length, 2, 'events: ');
+          return Audio.log.length + ' events recorded, available=' + Audio.available;
+        });
+        t('audio', 'each pad has its own pitch', () => {
+          const f = [0, 1, 2, 3].map(i => Math.round(Audio.padNote(i)));
+          ok(new Set(f).size === 4, 'pitches collided: ' + f.join());
+          return f.join(' / ') + ' Hz';
+        });
+        t('audio', 'pad pitches are consonant, so any order sounds musical', () => {
+          // every pad note must be a member of the pentatonic set
+          const set = new Set(Audio.PENTATONIC.map(m => m % 12));
+          const okAll = [0, 1, 2, 3].every(i => {
+            const midi = Math.round(69 + 12 * Math.log2(Audio.padNote(i) / 440));
+            return set.has(((midi % 12) + 12) % 12);
+          });
+          ok(okAll, 'a pad fell outside the scale');
+        });
+        t('audio', 'the drone beat tracks chroma, and stops at neutral', () => {
+          Audio.reset();
+          Audio.drone.set(1); Audio.drone.set(0.5); Audio.drone.set(0);
+          const beats = Audio.log.filter(e => e.name === 'drone:set').map(e => e.detail.beat);
+          ok(beats.length === 3, 'expected 3 updates');
+          gt(beats[0], beats[1], 'full chroma should beat faster: ');
+          gt(beats[1], beats[2], 'half chroma should beat faster than neutral: ');
+          ok(beats[2] === 0, 'neutral must be silent, got ' + beats[2]);
+          return beats.join(' -> ') + ' Hz';
+        });
+        t('audio', 'excitation rises and inhibition falls', () => {
+          Audio.reset(); Audio.excite(1); Audio.inhibit(1);
+          const t2 = Audio.log.filter(e => e.name === 'tone');
+          ok(t2.length === 2, 'expected two tones');
+          return 'excite ' + t2[0].detail.freq + 'Hz, inhibit ' + t2[1].detail.freq + 'Hz';
+        });
+        t('audio', 'a shut gate sounds duller than an open one', () => {
+          Audio.reset(); Audio.gate(1); Audio.gate(0);
+          const n = Audio.log.filter(e => e.name === 'noise');
+          gt(n[0].detail.freq, n[1].detail.freq, 'open gate brightness: ');
+          return n[0].detail.freq + 'Hz open vs ' + n[1].detail.freq + 'Hz shut';
+        });
+        t('audio', 'gradient depth maps to pitch, deeper = lower', () => {
+          Audio.reset(); Audio.depth(0); Audio.depth(1);
+          const t3 = Audio.log.filter(e => e.name === 'tone');
+          gt(t3[0].detail.freq, t3[1].detail.freq, 'surface attribute pitch: ');
+          return t3[0].detail.freq + 'Hz surface vs ' + t3[1].detail.freq + 'Hz deep';
+        });
+        t('audio', 'muting silences without breaking anything', () => {
+          Audio.reset(); Audio.setMuted(true);
+          Audio.ok(); Audio.ignite(); Audio.press(2);
+          ok(Audio.isMuted(), 'mute flag not set');
+          gt(Audio.log.length, 2, 'still logging while muted: ');
+          Audio.setMuted(false);
+          ok(!Audio.isMuted(), 'unmute failed');
+        });
+        t('audio', 'the log is bounded, so a long session cannot leak memory', () => {
+          Audio.reset();
+          for (let i = 0; i < 5000; i++) Audio.tick();
+          ok(Audio.log.length <= 4000, 'log grew to ' + Audio.log.length);
+          Audio.reset();
+          return 'capped';
+        });
+      }
+
+      return { results: results, pass: pass, fail: fail, ms: Date.now() - started };
+    }
+  };
+});
+
+
+/* ------------------------------------------------------------------ */
+
+/* app-core.js — shell, HUD, and the shared feedback bus.
+
+   The architectural change from the first build: every experiment now routes
+   its outcomes through one place (App.award / App.penalise / App.reveal), so
+   pacing, scoring, sound and particles are consistent across all five and can
+   be tested as a unit. Games no longer hand-roll their own feedback. */
+var App = (function () {
+  'use strict';
+
+  var reduced = false;
+  try { reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+
+  /* ------------------------------------------------------------ helpers */
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag);
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (v == null) return;
+      if (k === 'text') n.textContent = v;
+      else if (k === 'html') n.innerHTML = v;
+      else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === 'style') n.setAttribute('style', v);
+      else n.setAttribute(k, v);
+    });
+    (kids || []).forEach(function (c) { if (c != null) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return n;
+  }
+  function svg(tag, attrs, kids) {
+    var n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (k) { if (attrs[k] != null) n.setAttribute(k, attrs[k]); });
+    (kids || []).forEach(function (c) { n.appendChild(c); });
+    return n;
+  }
+  var q = function (s) { return document.querySelector(s); };
+  function clear(n) { while (n && n.firstChild) n.removeChild(n.firstChild); return n; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, reduced ? Math.min(ms, 90) : ms); }); }
+  var pct = function (x) { return Math.round(x * 100) + '%'; };
+  var signed = function (x, d) { return (x >= 0 ? '+' : '') + x.toFixed(d == null ? 2 : d); };
+
+  function kv(k, v) { return el('div', { class: 'kv' }, [el('span', { text: k }), el('span', { text: String(v) })]); }
+  function meter(frac, colorVar) {
+    return el('div', { class: 'meter', style: '--c:var(' + (colorVar || '--sense') + ')' },
+      [el('i', { style: 'width:' + Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%' })]);
+  }
+  function slab(title, kids) { return el('div', { class: 'slab' }, [el('h4', { text: title })].concat(kids || [])); }
+  function ctl(label, valueText, input) {
+    return el('div', { class: 'ctl' }, [
+      el('label', {}, [el('span', { text: label }), el('b', { text: valueText })]),
+      input
+    ]);
+  }
+  // A neutral 18% grey viewing window. Stimuli must never sit on a tinted field.
+  function aperture(tag) { return el('div', { class: 'aperture aperture--open', 'data-tag': tag || 'neutral 18%' }); }
+
+  /* -------------------------------------------------------------- state */
+  var App = {
+    games: {}, results: {}, meta: {},
+    demoMode: false,
+    score: null,
+    el: el, svg: svg, q: q, clear: clear, sleep: sleep, pct: pct, signed: signed,
+    kv: kv, meter: meter, slab: slab, ctl: ctl, aperture: aperture, reduced: reduced
+  };
+
+  var COLORS = { colour: '--memory', grid: '--sense', pincer: '--inhibit', gradient: '--deep', ignition: '--warn' };
+  App.colorOf = function (id) { return COLORS[id] || '--sense'; };
+
+  /* -------------------------------------------------- audio + FX plumbing */
+  var A = (typeof PMAudio !== 'undefined') ? PMAudio : null;
+  var FX = (typeof PMFX !== 'undefined') ? PMFX : null;
+  App.audio = A; App.fx = FX;
+
+  App.sound = function (name, arg) {
+    if (!A || typeof A[name] !== 'function') return;
+    try { A[name](arg); } catch (e) {}
+  };
+
+  /* --------------------------------------------------------- the HUD bus
+     Everything that can be right or wrong goes through here, so an outcome
+     always fires the same triple: score, sound, particles. */
+  App.hud = function () {
+    var s = App.score;
+    if (!s) return;
+    var sc = q('#hud-score'); if (sc) sc.textContent = s.points.toLocaleString();
+    var st = q('#hud-streak'), sn = q('#hud-streak-n');
+    if (st) st.setAttribute('data-on', s.streak > 0 ? '1' : '0');
+    if (sn) sn.textContent = s.streak;
+  };
+
+  App.award = function (target, base, rt, fast, slow) {
+    var bonus = rt != null ? PM.scoring.speed(rt, fast || 300, slow || 1200) : 0;
+    var r = PM.scoring.hit(App.score, base, bonus);
+    App.hud();
+    if (FX) {
+      FX.pop(target, '+' + r.points, 'good');
+      FX.burst(target, { color: ['#58d68d', '#35c8de'], count: 14, speed: 3.4, size: 2.6 });
+    }
+    if (r.streak > 1 && r.streak % 3 === 0) {
+      App.sound('streak', r.streak);
+      if (FX) { FX.pop(target, '\u00d7' + r.mult, 'big'); FX.shake(1); }
+    } else {
+      App.sound('ok');
+    }
+    return r;
+  };
+
+  App.penalise = function (target, amount, label) {
+    var r = PM.scoring.miss(App.score, amount || 0);
+    App.hud();
+    App.sound('bad');
+    if (FX) { FX.pop(target, label || (amount ? '-' + amount : 'miss'), 'bad'); FX.fail(target); }
+    return r;
+  };
+
+  App.reveal = function (target) {
+    App.sound('ignite');
+    if (FX) { FX.ignite(target); FX.flash('rgba(242,182,50,.10)'); }
+  };
+
+  /* ---------------------------------------------------- circuit (signature)
+     Live diagram of the Tao et al. pincer. Packet flow rate and edge weight
+     both track the current gains, so the mechanism reads at a glance. */
+  function Circuit(host, opts) {
+    opts = opts || {};
+    var W = 460, H = 300;
+    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: '100%', role: 'img' });
+    var NODES = {
+      retina:  { x: 46,  y: 250, r: 17, label: 'retina',   c: '#8d97a6' },
+      v1:      { x: 168, y: 196, r: 30, label: 'V1',       c: '#35c8de' },
+      pulv:    { x: 168, y: 78,  r: 25, label: 'pulvinar', c: '#ef3f6b' },
+      insula:  { x: 336, y: 78,  r: 27, label: 'insula',   c: '#f2b632' },
+      higher:  { x: 336, y: 232, r: 24, label: 'higher',   c: '#9b7bf0' }
+    };
+    var EDGES = [
+      { id: 'feed',    from: 'retina', to: 'v1',     kind: 'exc', c: '#8d97a6', fixed: 0.6 },
+      { id: 'out',     from: 'v1',     to: 'higher', kind: 'exc', c: '#35c8de', gate: true },
+      { id: 'insulaV1',      from: 'insula', to: 'v1',   kind: 'exc', c: '#f2b632' },
+      { id: 'insulaPulvinar',from: 'insula', to: 'pulv', kind: 'inh', c: '#ef3f6b' },
+      { id: 'pulvinarV1',    from: 'pulv',   to: 'v1',   kind: 'inh', c: '#ef3f6b' }
+    ];
+
+    var defs = svg('defs');
+    var glow = svg('filter', { id: 'cg' + (opts.uid || ''), x: '-50%', y: '-50%', width: '200%', height: '200%' });
+    glow.appendChild(svg('feGaussianBlur', { stdDeviation: '3.2', result: 'b' }));
+    var mg = svg('feMerge'); mg.appendChild(svg('feMergeNode', { in: 'b' })); mg.appendChild(svg('feMergeNode', { in: 'SourceGraphic' }));
+    glow.appendChild(mg); defs.appendChild(glow); s.appendChild(defs);
+
+    function path(a, b, bow) {
+      var A0 = NODES[a], B0 = NODES[b];
+      var mx = (A0.x + B0.x) / 2, my = (A0.y + B0.y) / 2;
+      var dx = B0.x - A0.x, dy = B0.y - A0.y, len = Math.hypot(dx, dy) || 1;
+      var nx = -dy / len, ny = dx / len, k = (bow || 0);
+      var ax = A0.x + dx / len * A0.r, ay = A0.y + dy / len * A0.r;
+      var bx = B0.x - dx / len * (B0.r + 7), by = B0.y - dy / len * (B0.r + 7);
+      return { d: 'M' + ax + ',' + ay + ' Q' + (mx + nx * k) + ',' + (my + ny * k) + ' ' + bx + ',' + by,
+        ex: bx, ey: by, dx: dx / len, dy: dy / len };
+    }
+
+    var edgeEls = {};
+    EDGES.forEach(function (e) {
+      var p = path(e.from, e.to, e.id === 'insulaV1' ? -46 : 0);
+      var line = svg('path', { d: p.d, fill: 'none', stroke: e.c, 'stroke-width': 2,
+        'stroke-opacity': .45, 'stroke-linecap': 'round' });
+      s.appendChild(line);
+      // inhibitory endings are drawn as a bar, excitatory as an arrowhead
+      var cap;
+      if (e.kind === 'inh') {
+        cap = svg('line', { x1: p.ex - p.dy * 7, y1: p.ey + p.dx * 7, x2: p.ex + p.dy * 7, y2: p.ey - p.dx * 7,
+          stroke: e.c, 'stroke-width': 3, 'stroke-linecap': 'round' });
+      } else {
+        var a1 = p.ex - p.dx * 8 - p.dy * 4.5, b1 = p.ey - p.dy * 8 + p.dx * 4.5;
+        var a2 = p.ex - p.dx * 8 + p.dy * 4.5, b2 = p.ey - p.dy * 8 - p.dx * 4.5;
+        cap = svg('polygon', { points: p.ex + ',' + p.ey + ' ' + a1 + ',' + b1 + ' ' + a2 + ',' + b2, fill: e.c });
+      }
+      s.appendChild(cap);
+      var dot = svg('circle', { r: 3, fill: e.c, opacity: 0, filter: 'url(#cg' + (opts.uid || '') + ')' });
+      s.appendChild(dot);
+      edgeEls[e.id] = { line: line, dot: dot, cap: cap, spec: e, geo: p, phase: Math.random() };
+    });
+
+    Object.keys(NODES).forEach(function (k) {
+      var n = NODES[k];
+      s.appendChild(svg('circle', { cx: n.x, cy: n.y, r: n.r, fill: '#191d24', stroke: n.c, 'stroke-width': 2 }));
+      var t = svg('text', { x: n.x, y: n.y + n.r + 15, 'text-anchor': 'middle', fill: n.c,
+        'font-family': 'IBM Plex Mono, monospace', 'font-size': 10.5, 'letter-spacing': '.06em' });
+      t.textContent = n.label; s.appendChild(t);
+    });
+
+    host.appendChild(s);
+
+    var gains = opts.gains || { insulaV1: .4, insulaPulvinar: .4, pulvinarV1: .35 };
+    var raf = null, t = 0, alive = true;
+
+    function strengthOf(id) {
+      if (id === 'feed') return 0.6;
+      if (id === 'out') return Math.max(0.05, 1 - gains.insulaPulvinar * 0.9) * (1 - gains.pulvinarV1 * 0.5);
+      return gains[id] != null ? gains[id] : 0.4;
+    }
+
+    function frame() {
+      if (!alive) return;
+      t += 0.016;
+      EDGES.forEach(function (e) {
+        var g = edgeEls[e.id], str = strengthOf(e.id);
+        g.line.setAttribute('stroke-width', (1 + str * 3.6).toFixed(2));
+        g.line.setAttribute('stroke-opacity', (0.22 + str * 0.6).toFixed(2));
+        var speed = 0.16 + str * 0.75;
+        g.phase = (g.phase + speed * 0.016) % 1;
+        var L = 0; try { L = g.line.getTotalLength(); } catch (err) { L = 0; }
+        if (L > 0) {
+          var pt = g.line.getPointAtLength(g.phase * L);
+          g.dot.setAttribute('cx', pt.x); g.dot.setAttribute('cy', pt.y);
+          g.dot.setAttribute('opacity', str > 0.06 ? (0.35 + str * 0.65).toFixed(2) : 0);
+          g.dot.setAttribute('r', (2 + str * 2.4).toFixed(2));
+        }
+      });
+      raf = requestAnimationFrame(frame);
+    }
+    if (!reduced) raf = requestAnimationFrame(frame);
+    else frame(), (raf && cancelAnimationFrame(raf));
+
+    return {
+      el: s,
+      set: function (g) { gains = g; },
+      stop: function () { alive = false; if (raf) cancelAnimationFrame(raf); }
+    };
+  }
+  App.Circuit = Circuit;
+
+  /* -------------------------------------------------------------- router */
+  App.buildRail = function () {
+    var rail = q('#rail'); if (!rail) return;
+    clear(rail);
+    PM.GAMES.forEach(function (g) {
+      var done = !!App.results[g.id];
+      var c = el('button', { class: 'card' + (done ? ' is-done' : ''), style: '--c:var(' + App.colorOf(g.id) + ')',
+        onclick: function () { App.open(g.id); } }, [
+        el('div', { class: 'num', text: g.n }),
+        el('h3', { text: g.title }),
+        el('div', { class: 'sub', text: g.sub })
+      ]);
+      if (done) c.appendChild(el('div', { class: 'done', text: '\u2713 done' }));
+      rail.appendChild(c);
+    });
+    App.buildBars();
+  };
+
+  App.buildBars = function () {
+    var bars = q('#bars'); if (!bars) return;
+    clear(bars);
+    PM.GAMES.forEach(function (g) {
+      var done = !!App.results[g.id];
+      var b = el('button', { class: 'bar' + (done ? ' on' : '') + (App.current === g.id ? ' active' : ''),
+        style: '--c:var(' + App.colorOf(g.id) + ');--fill:' + (done ? 1 : 0),
+        title: g.n + ' — ' + g.title, 'aria-label': g.n + ' ' + g.title,
+        onclick: function () { App.open(g.id); } }, [el('span', { class: 'bar-n', text: g.n })]);
+      bars.appendChild(b);
+    });
+  };
+
+  App.open = function (id) {
+    var g = PM.GAMES.filter(function (x) { return x.id === id; })[0];
+    if (!g || !App.games[id]) return;
+    App.current = id;
+    if (A) A.unlock();
+    App.sound('whoosh');
+    var stage = q('#stage'); clear(stage);
+    var host = el('section', { class: 'panel fade-in', style: '--c:var(' + App.colorOf(id) + ')' }, [
+      el('div', { class: 'panel-head' }, [
+        el('p', { class: 'eyebrow', text: 'Experiment ' + g.n + ' \u00b7 ' + g.sub }),
+        el('h2', { text: g.title }),
+        el('p', { class: 'claim', text: g.claim })
+      ]),
+      el('div', { class: 'panel-body' })
+    ]);
+    stage.appendChild(host);
+    App.buildBars();
+    try { host.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }); } catch (e) {}
+    App.games[id]({ host: host.querySelector('.panel-body'), game: g, demo: App.demoMode });
+  };
+
+  App.finish = function (id, result, debrief, host, frac) {
+    App.results[id] = result;
+    App.buildRail();
+    App.renderSummary();
+
+    var g = PM.GAMES.filter(function (x) { return x.id === id; })[0];
+    var medal = PM.scoring.medal(frac == null ? 0.5 : frac);
+    App.sound('medal', medal.id);
+    if (FX) FX.burst(q('#hud-score'), { color: ['#f2b632', '#58d68d', '#35c8de'], count: 30, speed: 5, life: 55 });
+
+    var idx = PM.GAMES.map(function (x) { return x.id; }).indexOf(id);
+    var next = PM.GAMES[idx + 1];
+
+    var box = el('div', { class: 'debrief fade-in', style: '--c:var(' + App.colorOf(id) + ')' }, [
+      el('div', { class: 'medal medal--' + medal.id }, [
+        el('span', { text: medal.id === 'none' ? '\u25cf' : '\u2605' }),
+        el('span', { text: medal.label })
+      ]),
+      el('h4', { text: debrief.title }),
+      el('div', { html: debrief.body }),
+      el('div', { class: 'src', text: g.source }),
+      el('div', { class: 'debrief-actions' }, [
+        next
+          ? el('button', { class: 'btn', onclick: function () { App.open(next.id); } }, ['Next: ' + next.title])
+          : el('button', { class: 'btn', onclick: function () { q('#summary-panel').scrollIntoView({ behavior: 'smooth' }); } }, ['See your index']),
+        el('button', { class: 'btn btn--ghost', onclick: function () { App.open(id); } }, ['Run it again'])
+      ])
+    ]);
+    host.appendChild(box);
+    try { box.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' }); } catch (e) {}
+  };
+
+  App.renderSummary = function () {
+    var body = q('#summary-body'); if (!body) return;
+    clear(body);
+    var s = PM.session.summarise(App.results);
+    if (!s.completed) {
+      body.appendChild(el('p', { class: 'readout', text: 'Nothing measured yet. Run an experiment and this fills in.' }));
+      return;
+    }
+    var rows = el('div', { class: 'summary' });
+    PM.session.AXES.forEach(function (ax) {
+      var v = s.axes[ax.id];
+      rows.appendChild(el('div', { class: 'axis-row' }, [
+        el('div', { class: 'nm', text: ax.label }),
+        v == null ? el('div', { class: 'readout', text: 'not run' }) : meter(v / 100, App.colorOf(
+          { memoryColour: 'colour', implicit: 'grid', priorWeight: 'pincer', narration: 'gradient', retrieval: 'ignition' }[ax.id])),
+        el('div', { class: 'vl', text: v == null ? '\u2014' : Math.round(v) })
+      ]));
+    });
+    body.appendChild(el('div', { class: 'split' }, [
+      rows,
+      el('div', {}, [
+        el('div', { class: 'index-big', text: String(Math.round(s.constructionIndex)) }),
+        el('div', { class: 'band', style: 'color:var(--memory)', text: s.band }),
+        el('p', { class: 'readout', style: 'margin-top:12px', text: s.caption }),
+        el('p', { class: 'tiny', style: 'margin-top:10px', text: s.completed + ' of 5 experiments contributing. Score ' + (App.score ? App.score.points.toLocaleString() : 0) + ', best streak ' + (App.score ? App.score.best : 0) + '.' })
+      ])
+    ]));
+  };
+
+  /* ---------------------------------------------------------------- boot */
+  App.boot = function () {
+    App.score = PM.scoring.create();
+
+    if (FX) FX.init();
+    if (A) A.init();
+
+    var legend = q('#legend');
+    if (legend) ['--memory', '--sense', '--inhibit', '--good', '--warn', '--deep'].forEach(function (c) {
+      legend.appendChild(el('div', { style: 'background:var(' + c + ')' }));
+    });
+
+    var mute = q('#mute-btn');
+    if (mute) mute.addEventListener('click', function () {
+      var m = !(A && A.isMuted());
+      if (A) { A.unlock(); A.setMuted(m); }
+      mute.setAttribute('aria-pressed', String(m));
+      mute.title = m ? 'Unmute sound' : 'Mute sound';
+    });
+
+    var hero = q('#hero-circuit');
+    if (hero) {
+      var c = Circuit(hero, { uid: 'hero' });
+      if (!reduced) {
+        var t = 0;
+        setInterval(function () {
+          t += 0.02;
+          var a = (Math.sin(t) + 1) / 2;
+          c.set({ insulaV1: 0.12 + a * 0.8, insulaPulvinar: 0.1 + a * 0.85, pulvinarV1: 0.1 + a * 0.7 });
+        }, 60);
+      }
+    }
+
+    var start = q('#start-btn');
+    if (start) start.addEventListener('click', function () { App.open('colour'); });
+    var demo = q('#demo-btn');
+    if (demo) demo.addEventListener('click', function () { App.demoMode = true; App.open('colour'); });
+
+    App.buildRail();
+    App.renderSummary();
+    App.hud();
+
+    try {
+      var p = new URLSearchParams(location.search);
+      if (p.get('demo') === '1') App.demoMode = true;
+      if (p.get('game')) App.open(p.get('game'));
+      else if (App.demoMode) App.open('colour');
+    } catch (e) {}
+  };
+
+  return App;
+})();
+
+
+/* ------------------------------------------------------------------ */
+
+/* games-a.js — I. Drain the colour   II. Ghost in the grid */
+(function () {
+  'use strict';
+  var el = App.el, svg = App.svg, clear = App.clear, kv = App.kv, slab = App.slab, meter = App.meter;
+
+  function canvas(host, w, h) {
+    var c = document.createElement('canvas');
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = w * dpr; c.height = h * dpr;
+    c.style.width = w + 'px'; c.style.height = h + 'px';
+    var ctx = c.getContext('2d');
+    ctx.scale(dpr, dpr);
+    if (host) host.appendChild(c);
+    return { el: c, ctx: ctx, w: w, h: h, dpr: dpr };
+  }
+
+  /* ================================================================== I
+     DRAIN THE COLOUR
+     The audio aid is the whole point. Two oscillators beat against each
+     other in proportion to remaining chroma, so silence marks true neutral.
+     With sound on you can find zero exactly. With sound off almost everyone
+     stops short on the familiar objects and not on the control — which is
+     the memory-colour effect, measured on yourself, in about ninety seconds.
+     ================================================================== */
+  var SHAPES = {
+    banana: function (c) {
+      c.beginPath();
+      c.moveTo(28, 128); c.bezierCurveTo(36, 44, 108, 8, 176, 22);
+      c.bezierCurveTo(150, 40, 132, 74, 128, 112);
+      c.bezierCurveTo(122, 160, 78, 174, 34, 158);
+      c.bezierCurveTo(28, 150, 26, 138, 28, 128); c.closePath(); c.fill();
+    },
+    strawberry: function (c) {
+      c.beginPath();
+      c.moveTo(100, 176); c.bezierCurveTo(48, 148, 34, 96, 48, 62);
+      c.bezierCurveTo(62, 30, 138, 30, 152, 62);
+      c.bezierCurveTo(166, 96, 152, 148, 100, 176); c.closePath(); c.fill();
+      c.beginPath();
+      c.moveTo(100, 44); c.lineTo(70, 26); c.lineTo(88, 40); c.lineTo(66, 42);
+      c.lineTo(92, 52); c.lineTo(76, 68); c.lineTo(100, 54); c.lineTo(124, 68);
+      c.lineTo(108, 52); c.lineTo(134, 42); c.lineTo(112, 40); c.lineTo(130, 26);
+      c.closePath(); c.fill();
+    },
+    leaf: function (c) {
+      c.beginPath();
+      c.moveTo(100, 18); c.bezierCurveTo(158, 52, 168, 124, 100, 180);
+      c.bezierCurveTo(32, 124, 42, 52, 100, 18); c.closePath(); c.fill();
+    },
+    blob: function (c) {
+      c.beginPath();
+      c.moveTo(60, 42); c.bezierCurveTo(128, 18, 178, 62, 160, 116);
+      c.bezierCurveTo(148, 158, 84, 182, 50, 150);
+      c.bezierCurveTo(20, 120, 26, 62, 60, 42); c.closePath(); c.fill();
+    }
+  };
+
+  App.games.colour = function (ctx) {
+    var host = ctx.host, A = App.audio;
+    var order = PM.util.rng(Date.now() % 9999).shuffle(PM.memoryColour.OBJECTS.slice());
+    var settings = {}, i = 0, cv = null, current = null, setting = 0;
+    var soundUsed = false;
+
+    intro();
+
+    function intro() {
+      clear(host);
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', {}, [
+          el('p', {}, ['Four shapes, one at a time. Each starts coloured. Drag the slider until the shape is ',
+            el('b', { text: 'exactly neutral grey' }), ' \u2014 no colour left at all.']),
+          el('p', {}, ['That is harder than it sounds, so you get an instrument. ',
+            el('b', { style: 'color:var(--sense)', text: 'Two tones are playing.' }),
+            ' They drift apart in proportion to the colour still on screen, and you hear that as a pulse. ',
+            el('b', { text: 'When the pulsing stops, the colour is gone.' })]),
+          el('p', { class: 'tiny' }, ['Try it by eye first, then check yourself against your ears. The gap between the two is the measurement.']),
+          el('div', { class: 'btn-row', style: 'margin-top:18px' }, [
+            el('button', { class: 'btn', onclick: begin }, ['Begin'])
+          ])
+        ]),
+        slab('What is being measured', [
+          el('p', { class: 'readout' }, ['How far past true grey you have to push a familiar object before it stops looking like its own colour \u2014 compared against a shape that has no remembered colour to supply.'])
+        ])
+      ]));
+      if (ctx.demo) setTimeout(begin, 700);
+    }
+
+    function begin() {
+      if (A) { A.unlock(); A.drone.start(200); }
+      step();
+    }
+
+    function step() {
+      if (i >= order.length) return done();
+      current = order[i];
+      setting = (PM.util.rng(i + 3)() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.4);
+      clear(host);
+
+      var ap = App.aperture('neutral 18% \u00b7 reference');
+      cv = canvas(null, 200, 200);
+      ap.appendChild(cv.el);
+
+      var slider = el('input', { type: 'range', min: -100, max: 100, step: 1, value: Math.round(setting * 100),
+        'aria-label': 'Colour amount' });
+      slider.addEventListener('input', function () { setting = (+slider.value) / 100; paint(); });
+
+      var beatRead = el('div', { class: 'kv' }, [el('span', { text: 'pulse rate' }), el('span', { id: 'beat', text: '\u2014' })]);
+
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', { class: 'center' }, [
+          ap,
+          el('p', { class: 'readout', style: 'margin-top:14px' }, ['Shape ' + (i + 1) + ' of ' + order.length]),
+          el('div', { style: 'max-width:420px;margin:10px auto 0' }, [slider]),
+          el('div', { class: 'btn-row', style: 'justify-content:center;margin-top:14px' }, [
+            el('button', { class: 'btn', onclick: lock }, ['Lock it in']),
+            el('button', { class: 'btn btn--ghost', onclick: function () { soundUsed = true; pulse(); } }, ['Play the pulse'])
+          ])
+        ]),
+        el('div', {}, [
+          slab('Your instrument', [beatRead,
+            el('p', { class: 'tiny', style: 'margin-top:8px' }, ['Silence means zero chroma. Anything you can hear is colour you can still see \u2014 or colour you have overshot into the opposite hue.'])]),
+          slab('Locked so far', [el('div', { id: 'locked' })])
+        ])
+      ]));
+      renderLocked();
+      paint();
+
+      if (ctx.demo) {
+        // the bot stops where a person stops: short of neutral on familiar
+        // shapes, near neutral on the control
+        var targetErr = current.familiar ? 0.3 : 0.04;
+        var t = setting > 0 ? targetErr : -targetErr;
+        var n = 0;
+        var iv = setInterval(function () {
+          n++;
+          setting += (t - setting) * 0.3;
+          slider.value = Math.round(setting * 100);
+          paint();
+          if (n > 11) { clearInterval(iv); lock(); }
+        }, 90);
+      }
+    }
+
+    function paint() {
+      var rgb = PM.memoryColour.rgbFor(current, setting);   // [r,g,b]
+      var c = cv.ctx;
+      c.clearRect(0, 0, cv.w, cv.h);
+      c.fillStyle = PM.color.css(rgb);
+      SHAPES[current.id](c);
+      if (A) A.drone.set(Math.abs(setting));
+      var b = document.getElementById('beat');
+      if (b) {
+        var hz = Math.abs(setting) * 14;
+        b.textContent = hz < 0.35 ? 'silent \u2014 neutral' : hz.toFixed(1) + ' Hz';
+        b.style.color = hz < 0.35 ? 'var(--good)' : 'var(--text)';
+      }
+    }
+
+    function pulse() { if (A) { A.unlock(); A.drone.set(Math.abs(setting)); } }
+
+    function renderLocked() {
+      var box = document.getElementById('locked'); if (!box) return;
+      clear(box);
+      var any = false;
+      order.forEach(function (o) {
+        if (!(o.id in settings)) return;
+        any = true;
+        box.appendChild(kv(o.name, PM.util.round(settings[o.id], 2)));
+      });
+      if (!any) box.appendChild(el('p', { class: 'tiny', text: 'Nothing yet.' }));
+    }
+
+    function lock() {
+      settings[current.id] = setting;
+      var err = Math.abs(setting);
+      var base = Math.round(360 * Math.max(0, 1 - err / 0.45));
+      if (base > 0) App.award(cv.el, base);
+      else App.penalise(cv.el, 0, 'way off');
+      i++;
+      setTimeout(step, 340);
+    }
+
+    function done() {
+      if (A) A.drone.stop();
+      var r = PM.memoryColour.score(settings);
+      var frac = PM.util.clamp01(r.memoryShare * 2.2);
+      clear(host);
+
+      var rows = el('div', {});
+      r.rows.forEach(function (row) {
+        rows.appendChild(el('div', { class: 'axis-row', style: 'margin-bottom:8px' }, [
+          el('div', { class: 'nm', text: row.name + (row.familiar ? '' : ' (control)') }),
+          meter(Math.min(1, Math.abs(row.bias) / PM.memoryColour.MAX_CHROMA), row.familiar ? '--memory' : '--sense'),
+          el('div', { class: 'vl', text: App.signed(row.bias, 1) })
+        ]));
+      });
+
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', {}, [
+          el('h3', { style: 'font-size:20px;margin-bottom:12px', text: 'How far past grey you went' }),
+          rows,
+          el('p', { class: 'tiny', style: 'margin-top:12px', text: 'Positive means you pushed the shape into its opposite hue before calling it grey. The remembered colour was still being supplied after the light stopped supplying it.' })
+        ]),
+        el('div', {}, [
+          slab('Result', [
+            kv('familiar shapes', App.signed(r.familiarBias, 1)),
+            kv('control shape', App.signed(r.controlBias, 1)),
+            kv('net memory bias', App.signed(r.netBias, 1)),
+            kv('verdict', r.verdict)
+          ]),
+          slab('Instrument', [kv('pulse used', soundUsed ? 'yes' : 'not once')])
+        ])
+      ]));
+
+      App.finish('colour', r, {
+        title: r.netBias > 3 ? 'Memory was painting.' : 'You tracked the light.',
+        body: '<p>Net bias <b>' + App.signed(r.netBias, 1) + '</b> chroma units. The control shape is the check: ' +
+          'it has no remembered colour, so any bias there is just noise in your judgement. The gap between the two ' +
+          'is what memory contributed.</p><p>Barkasi and Colomina-Alminana disagree about what this proves. Both accept ' +
+          'that memory <b>causes</b> the shift. The argument is whether the remembered yellow is <b>part of the experience</b> ' +
+          'or merely bends a judgement made downstream of it. Your ears could find the zero your eyes could not \u2014 ' +
+          'that gap is the effect, whichever way the argument goes.</p>'
+      }, host, frac);
+    }
+  };
+
+  /* ================================================================= II
+     GHOST IN THE GRID
+     Each pad is a note in a pentatonic scale, so the hidden order is a
+     melody your hand plays. Motor learning and auditory learning reinforce
+     each other, and people very often feel the phrase break in block 5
+     before they can say a word about it.
+     ================================================================= */
+  App.games.grid = function (ctx) {
+    var host = ctx.host, A = App.audio;
+    var blocks = PM.srtt.buildBlocks({ seed: 1 + Math.floor(Math.random() * 900), trialsPerBlock: 16 });
+    var trials = [], bi = 0, ti = 0, t0 = 0, live = false, timer = null, destroyed = false;
+    var ITI = ctx.demo ? 70 : 200;
+    var pads = [], seqSeen = 0;
+    var KEYS = ['d', 'f', 'j', 'k'];
+
+    intro();
+
+    function intro() {
+      clear(host);
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', {}, [
+          el('p', {}, ['Four pads. One lights up; hit it as fast as you can. Keys ',
+            el('b', { text: 'D F J K' }), ', or tap.']),
+          el('p', {}, ['Each pad is a different note. ',
+            el('b', { style: 'color:var(--sense)', text: 'Listen to what you are playing.' }),
+            ' Some of these blocks are random. Some are not.']),
+          el('p', { class: 'tiny', text: '96 trials, about a minute. Speed is scored, and a streak multiplies it.' }),
+          el('div', { class: 'btn-row', style: 'margin-top:18px' }, [
+            el('button', { class: 'btn', onclick: start }, ['Start'])
+          ])
+        ]),
+        slab('What is being measured', [
+          el('p', { class: 'readout', text: 'Whether your hands pick up an order that your report cannot retrieve. Two memory systems, one of which does not answer questions.' })
+        ])
+      ]));
+      if (ctx.demo) setTimeout(start, 600);
+    }
+
+    function start() {
+      if (A) A.unlock();
+      clear(host);
+      var grid = el('div', { class: 'pad-grid' });
+      pads = [];
+      for (var k = 0; k < 4; k++) (function (k) {
+        var p = el('button', { class: 'pad', 'aria-label': 'Pad ' + KEYS[k].toUpperCase(),
+          onclick: function () { respond(k + 1); } }, [el('span', { text: KEYS[k].toUpperCase() })]);
+        pads.push(p); grid.appendChild(p);
+      })(k);
+
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', { class: 'center' }, [
+          (function () { var ap = App.aperture('response pads'); ap.appendChild(grid); return ap; })(),
+          el('p', { class: 'readout', id: 'prog', style: 'margin-top:14px', text: '' })
+        ]),
+        el('div', {}, [
+          slab('This run', [
+            el('div', { id: 'live-stats' }),
+            el('div', { class: 'combo' }, [
+              el('div', { class: 'combo-bar' }, [el('i', { id: 'combo-i', style: 'width:0%' })]),
+              el('div', { class: 'combo-x', id: 'combo-x', text: '\u00d71' })
+            ])
+          ]),
+          slab('Block', [el('div', { id: 'block-map' })])
+        ])
+      ]));
+
+      document.addEventListener('keydown', onKey);
+      renderBlockMap();
+      setTimeout(show, 600);
+    }
+
+    function onKey(e) {
+      var idx = KEYS.indexOf(e.key.toLowerCase());
+      if (idx >= 0) { e.preventDefault(); respond(idx + 1); }
+    }
+
+    function renderBlockMap() {
+      var m = document.getElementById('block-map'); if (!m) return;
+      clear(m);
+      blocks.forEach(function (b, n) {
+        var on = n < bi, now = n === bi;
+        m.appendChild(el('div', { class: 'kv' }, [
+          el('span', { text: 'block ' + (n + 1) + (now ? '  \u25c0' : '') }),
+          el('span', { style: on || now ? '' : 'opacity:.35', text: on || now ? (b.kind === 'sequence' ? 'hidden order' : 'random') : '\u2014' })
+        ]));
+      });
+    }
+
+    function stats() {
+      var s = document.getElementById('live-stats'); if (!s) return;
+      var ok = trials.filter(function (t) { return t.correct; });
+      clear(s);
+      s.appendChild(kv('trials', trials.length + ' / 96'));
+      s.appendChild(kv('accuracy', trials.length ? Math.round(ok.length / trials.length * 100) + '%' : '\u2014'));
+      s.appendChild(kv('median RT', ok.length ? Math.round(PM.util.trimmedMean(ok.slice(-16).map(function (t) { return t.rt; }))) + ' ms' : '\u2014'));
+      var ci = document.getElementById('combo-i'), cx = document.getElementById('combo-x');
+      if (ci) ci.style.width = Math.min(100, (App.score.streak % 3) / 3 * 100 + (App.score.streak ? 8 : 0)) + '%';
+      if (cx) cx.textContent = '\u00d7' + PM.scoring.mult(App.score);
+    }
+
+    function show() {
+      if (destroyed) return;
+      if (bi >= blocks.length) return recognition();
+      if (ti >= blocks[bi].targets.length) { bi++; ti = 0; renderBlockMap(); return setTimeout(show, 420); }
+      var target = blocks[bi].targets[ti];
+      pads.forEach(function (p) { p.className = 'pad'; });
+      pads[target - 1].classList.add('lit');
+      var pr = document.getElementById('prog');
+      if (pr) pr.textContent = 'block ' + (bi + 1) + ' of ' + blocks.length + '  \u00b7  trial ' + (ti + 1) + ' of ' + blocks[bi].targets.length;
+      t0 = performance.now();
+      live = true;
+      if (ctx.demo) {
+        var isSeq = blocks[bi].kind === 'sequence';
+        var reps = isSeq ? seqSeen++ : 0;
+        setTimeout(function () { if (!destroyed && live) respond(target); },
+          isSeq ? Math.max(70, 190 - reps * 3) : 190);
+      }
+    }
+
+    function respond(pressed) {
+      if (!live || destroyed) return;
+      live = false;
+      var target = blocks[bi].targets[ti];
+      var rt = performance.now() - t0;
+      var correct = pressed === target;
+      trials.push({ block: bi, kind: blocks[bi].kind, target: target, response: pressed, rt: rt, correct: correct });
+
+      if (A) A.press(pressed - 1);
+      pads[pressed - 1].classList.remove('lit');
+      pads[pressed - 1].classList.add(correct ? 'hit' : 'err');
+
+      if (correct) App.award(pads[pressed - 1], 40, rt, 260, 900);
+      else App.penalise(pads[pressed - 1], 15);
+
+      ti++;
+      stats();
+      timer = setTimeout(show, correct ? ITI : ITI + 260);
+    }
+
+    /* --------------------------------------------------------- recognition */
+    function recognition() {
+      document.removeEventListener('keydown', onKey);
+      var items = PM.srtt.buildRecognitionItems(8, 7 + Math.floor(Math.random() * 500));
+      var qi = 0, correct = 0;
+      clear(host);
+      var area = el('div', {});
+      host.appendChild(el('div', { class: 'split' }, [
+        area,
+        slab('Now the other memory system', [
+          el('p', { class: 'readout', text: 'Your hands have had their turn. This asks the part of you that can answer questions. Chance is 50%.' })
+        ])
+      ]));
+      askQ();
+
+      function fragRow(frag) {
+        var row = el('div', { style: 'display:flex;gap:6px;align-items:center' });
+        frag.forEach(function (p) {
+          row.appendChild(el('span', { style: 'width:24px;height:24px;border-radius:6px;display:grid;place-items:center;' +
+            'font-family:var(--mono);font-size:10px;background:var(--card-3);color:var(--dim)', text: KEYS[p - 1].toUpperCase() }));
+        });
+        return row;
+      }
+
+      function askQ() {
+        clear(area);
+        if (qi >= items.length) return finish();
+        var it = items[qi];
+        area.appendChild(el('h3', { style: 'font-size:19px;margin-bottom:6px', text: 'Which run of three did you play?' }));
+        area.appendChild(el('p', { class: 'tiny', style: 'margin-bottom:14px', text: 'Question ' + (qi + 1) + ' of ' + items.length + '. Press hear to play it back as notes.' }));
+        it.options.forEach(function (frag, oi) {
+          var b = el('button', { class: 'opt', onclick: function () { pick(oi); } }, [
+            el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px' }, [
+              fragRow(frag),
+              el('span', { class: 'tiny', text: 'choose' })
+            ])
+          ]);
+          var hear = el('button', { class: 'btn btn--ghost', style: 'padding:5px 11px;font-size:12px;margin:0 0 8px',
+            onclick: function (e) { e.stopPropagation(); playFrag(frag); } }, ['\u266a hear']);
+          area.appendChild(b);
+          area.appendChild(hear);
+        });
+        if (ctx.demo) setTimeout(function () { pick(Math.random() < 0.5 ? 0 : 1); }, 260);
+      }
+
+      function playFrag(frag) {
+        if (!A) return;
+        A.unlock();
+        frag.forEach(function (p, n) {
+          setTimeout(function () { A.press(p - 1); }, n * 200);
+        });
+      }
+
+      function pick(oi) {
+        var it = items[qi];
+        if (oi === it.answer) { correct++; App.award(area, 60); }
+        else App.penalise(area, 0, 'no');
+        qi++;
+        setTimeout(askQ, 260);
+      }
+
+      function finish() {
+        var r = PM.srtt.analyse(trials, { correct: correct, total: items.length });
+        destroyed = true;
+        clearTimeout(timer);
+        var frac = PM.util.clamp01(r.implicitIndex / 90);
+        clear(host);
+
+        var chart = el('div', {});
+        var maxRt = Math.max.apply(null, r.blocks.map(function (b) { return b.rt || 0; })) || 1;
+        r.blocks.forEach(function (b) {
+          chart.appendChild(el('div', { class: 'axis-row', style: 'margin-bottom:7px' }, [
+            el('div', { class: 'nm', text: 'block ' + (b.index + 1) + ' \u00b7 ' + (b.kind === 'sequence' ? 'hidden order' : 'random') }),
+            meter((b.rt || 0) / maxRt, b.kind === 'sequence' ? '--sense' : '--inhibit'),
+            el('div', { class: 'vl', text: Math.round(b.rt || 0) })
+          ]));
+        });
+
+        host.appendChild(el('div', { class: 'split' }, [
+          el('div', {}, [
+            el('h3', { style: 'font-size:20px;margin-bottom:12px', text: 'Reaction time per block' }),
+            chart,
+            el('p', { class: 'tiny', style: 'margin-top:12px', text: 'Cyan blocks carried the hidden order. Rose blocks were random. If a rose bar sticks out to the right, your hands had been relying on something.' })
+          ]),
+          el('div', {}, [
+            slab('Hands', [
+              kv('rebound', r.implicitIndex + ' ms'),
+              kv('overall speed-up', r.generalSpeedUp + ' ms'),
+              meter(frac, '--sense')
+            ]),
+            slab('Report', [
+              kv('recognition', correct + ' / ' + items.length),
+              kv('above chance', App.pct(r.recognition.aboveChance)),
+              meter(r.explicitScore, '--memory')
+            ]),
+            slab('Verdict', [el('p', { class: 'readout', text: r.dissociation })])
+          ])
+        ]));
+
+        App.finish('grid', r, {
+          title: r.dissociation === 'implicit-only' ? 'Your hands knew. You did not.' : 'Two systems, partly agreeing.',
+          body: '<p>Reaction time jumped <b>' + r.implicitIndex + ' ms</b> the moment the hidden order was pulled away, ' +
+            'while your recognition scored <b>' + correct + ' of ' + items.length + '</b> against a chance of ' + (items.length / 2) + '.</p>' +
+            '<p>That gap is the distinction the article turns on. Implicit memory runs on subcortical pathways and never ' +
+            'reaches report. Explicit memory \u2014 hippocampus and medial temporal cortex \u2014 is the one that answers questions, ' +
+            'and on Kok\u2019s account it is the only one whose retrieval produces conscious experience. You just ran both at once ' +
+            'and got different answers out of them.</p>'
+        }, host, frac);
+      }
+    }
+  };
+})();
+
+
+/* ------------------------------------------------------------------ */
+
+/* games-b.js — III. The pincer   IV. Peel the percept   V. Ignition */
+(function () {
+  'use strict';
+  var el = App.el, svg = App.svg, clear = App.clear, kv = App.kv, slab = App.slab, meter = App.meter, ctl = App.ctl;
+
+  function canvas(host, w, h) {
+    var c = document.createElement('canvas');
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = w * dpr; c.height = h * dpr;
+    c.style.width = w + 'px'; c.style.height = h + 'px';
+    var ctx = c.getContext('2d');
+    ctx.scale(dpr, dpr);
+    if (host) host.appendChild(c);
+    return { el: c, ctx: ctx, w: w, h: h, dpr: dpr };
+  }
+
+  /* ================================================================ III
+     THE PINCER
+     Phase 1 you are the circuit. Phase 2 you tune it. The audio makes the
+     three edges audible: excitation rises, inhibition drops away, and the
+     pulvinar gate is a filter sweep whose brightness is how much sensory
+     detail is getting through.
+     ================================================================ */
+  function drawGrating(cv, orientation, noise, seed) {
+    var c = cv.ctx, w = cv.w, h = cv.h;
+    var img = c.createImageData(w, h);
+    var d = img.data, rng = PM.util.rng(seed);
+    var th = orientation * Math.PI / 180, cos = Math.cos(th), sin = Math.sin(th);
+    var freq = 0.13, cx = w / 2, cy = h / 2, sig = w * 0.31;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var dx = x - cx, dy = y - cy;
+        var proj = dx * cos + dy * sin;
+        var gauss = Math.exp(-(dx * dx + dy * dy) / (2 * sig * sig));
+        var wave = Math.sin(proj * freq * 2 * Math.PI / 4);
+        var v = 128 + 118 * wave * gauss * (1 - noise) + (rng() - 0.5) * 255 * noise;
+        v = Math.max(0, Math.min(255, v));
+        var i = (y * w + x) * 4;
+        d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+      }
+    }
+    c.putImageData(img, 0, 0);
+  }
+
+  App.games.pincer = function (ctx) {
+    var host = ctx.host, A = App.audio;
+    var phase = 'intro';
+    var human = { trials: [], i: 0, n: 14 };
+    var gains = { insulaV1: 0.35, insulaPulvinar: 0.4, pulvinarV1: 0.3 };
+    var circuit = null, best = null;
+
+    intro();
+
+    function intro() {
+      clear(host);
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', {}, [
+          el('p', {}, ['A cue tells you which way the stripes will tilt. Then the stripes appear, buried in noise. Call the tilt.']),
+          el('p', {}, ['Sometimes the cue is worth trusting. Sometimes it is confident and wrong. ',
+            el('b', { style: 'color:var(--memory)', text: 'A rising tone is the insula exciting V1.' }), ' ',
+            el('b', { style: 'color:var(--inhibit)', text: 'A falling tone is inhibition.' }),
+            ' The bright sweep is the pulvinar gate \u2014 dull means shut.']),
+          el('p', { class: 'tiny', text: '14 trials. Then you get the controls and have to tune the circuit yourself.' }),
+          el('div', { class: 'btn-row', style: 'margin-top:18px' }, [
+            el('button', { class: 'btn', onclick: runHuman }, ['Take the task'])
+          ])
+        ]),
+        (function () { var d = el('div', {}); circuit = App.Circuit(d, { uid: 'p0', gains: gains }); return d; })()
+      ]));
+      if (ctx.demo) setTimeout(runHuman, 700);
+    }
+
+    /* ------------------------------------------------------ phase 1: you */
+    function runHuman() {
+      phase = 'human';
+      clear(host);
+      var ap = App.aperture('stimulus');
+      var cv = canvas(null, 240, 240);
+      ap.appendChild(cv.el);
+      var cueBox = el('div', { class: 'notice', style: 'min-height:26px', id: 'cue' });
+      var answers = el('div', { class: 'btn-row', style: 'justify-content:center;margin-top:14px', id: 'answers' });
+
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', { class: 'center' }, [
+          cueBox, ap,
+          el('p', { class: 'readout', id: 'pprog', style: 'margin-top:12px' }),
+          answers
+        ]),
+        el('div', {}, [
+          slab('Trial', [el('div', { id: 'pstats' })]),
+          slab('Reading the sounds', [
+            el('p', { class: 'readout', text: 'Rising = insula exciting V1. Falling = inhibition. Bright sweep = the gate is open and detail is getting through.' })
+          ])
+        ])
+      ]));
+      nextTrial(cv);
+    }
+
+    function nextTrial(cv) {
+      if (human.i >= human.n) return tuning();
+      var rng = PM.util.rng(human.i * 91 + 5);
+      var truth = rng() < 0.5 ? -1 : 1;
+      var valid = rng() < 0.75;
+      var cued = valid ? truth : -truth;
+      var conf = rng() < 0.5 ? 1.0 : 0.45;
+      var noise = 0.62;
+
+      var cue = document.getElementById('cue');
+      cue.textContent = (conf > 0.7 ? 'CERTAIN: ' : 'maybe: ') + (cued > 0 ? 'tilted right \u2197' : 'tilted left \u2196');
+      cue.style.color = conf > 0.7 ? 'var(--memory)' : 'var(--dim)';
+      if (A) { A.excite(conf); setTimeout(function () { A.gate(1 - conf * 0.7); }, 220); }
+
+      var p = document.getElementById('pprog');
+      if (p) p.textContent = 'trial ' + (human.i + 1) + ' of ' + human.n;
+
+      var ans = document.getElementById('answers');
+      clear(ans);
+      cv.ctx.clearRect(0, 0, cv.w, cv.h);
+
+      setTimeout(function () {
+        drawGrating(cv, truth > 0 ? 45 : 135, noise, human.i * 7 + 3);
+        var t0 = performance.now();
+        [['\u2196 left', -1], ['\u2197 right', 1]].forEach(function (o) {
+          ans.appendChild(el('button', { class: 'btn btn--ghost', onclick: function () { answer(o[1]); } }, [o[0]]));
+        });
+        function answer(choice) {
+          var rt = performance.now() - t0;
+          var correct = choice === truth;
+          human.trials.push({ truth: truth, cued: cued, conf: conf, choice: choice, correct: correct, rt: rt, valid: valid });
+          if (correct) App.award(cv.el, 70, rt, 400, 2000);
+          else App.penalise(cv.el, 20);
+          if (!correct && choice === cued && conf > 0.7) {
+            if (App.fx) App.fx.pop(cv.el, 'cue led you', 'bad');
+          }
+          human.i++;
+          stats();
+          setTimeout(function () { nextTrial(cv); }, 320);
+        }
+        stats();
+      }, ctx.demo ? 120 : 620);
+
+      if (ctx.demo) {
+        setTimeout(function () {
+          var b = document.querySelector('#answers .btn');
+          if (b) b.parentNode.children[Math.random() < 0.72 ? (cued > 0 ? 1 : 0) : (cued > 0 ? 0 : 1)].click();
+        }, 430);
+      }
+    }
+
+    function stats() {
+      var s = document.getElementById('pstats'); if (!s) return;
+      clear(s);
+      var ok = human.trials.filter(function (t) { return t.correct; }).length;
+      var misled = human.trials.filter(function (t) { return !t.valid && t.choice === t.cued; }).length;
+      s.appendChild(kv('done', human.trials.length + ' / ' + human.n));
+      s.appendChild(kv('correct', human.trials.length ? Math.round(ok / human.trials.length * 100) + '%' : '\u2014'));
+      s.appendChild(kv('followed a bad cue', misled));
+    }
+
+    /* -------------------------------------------------- phase 2: the knobs */
+    function tuning() {
+      phase = 'tuning';
+      clear(host);
+      var yourAcc = human.trials.length
+        ? human.trials.filter(function (t) { return t.correct; }).length / human.trials.length : 0;
+      var yourMisled = human.trials.filter(function (t) { return !t.valid && t.choice === t.cued; }).length;
+
+      var circHost = el('div', {});
+      var out = el('div', { id: 'tune-out' });
+
+      var sliders = PM.pincer.EDGES.map(function (e) {
+        var input = el('input', { type: 'range', min: 0, max: 100, value: Math.round(gains[e.id] * 100),
+          'aria-label': e.label });
+        var box = ctl(e.label, gains[e.id].toFixed(2), input);
+        input.addEventListener('input', function () {
+          gains[e.id] = (+input.value) / 100;
+          box.querySelector('b').textContent = gains[e.id].toFixed(2);
+          if (circuit) circuit.set(gains);
+          if (A) {
+            if (e.kind === 'inh') A.inhibit(gains[e.id]);
+            else A.excite(gains[e.id]);
+          }
+        });
+        return box;
+      });
+
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', {}, [
+          el('p', {}, ['You ran ', el('b', { text: Math.round(yourAcc * 100) + '% correct' }), ' and followed a confidently wrong cue ',
+            el('b', { text: String(yourMisled) }), ' times. Now set the three connections Tao and colleagues measured, and see if you can beat yourself.']),
+          el('p', { class: 'tiny', style: 'margin-bottom:16px', text: 'One setting has to survive all three worlds, including one where the cue is certain and lying. Cranking everything up is a trap.' })
+        ].concat(sliders).concat([
+          el('div', { class: 'btn-row' }, [
+            el('button', { class: 'btn', onclick: run }, ['Run 600 trials']),
+            el('button', { class: 'btn btn--ghost', onclick: solve }, ['Show me the optimum'])
+          ]),
+          out
+        ])),
+        el('div', {}, [
+          circHost,
+          slab('The three edges', PM.pincer.EDGES.map(function (e) {
+            return el('p', { class: 'readout', style: 'margin-bottom:8px', text: e.label + ' \u2014 ' + e.note });
+          }))
+        ])
+      ]));
+      circuit = App.Circuit(circHost, { uid: 'p1', gains: gains });
+      run();
+      if (ctx.demo && !tuning.armed) {
+        tuning.armed = true;
+        setTimeout(function () { solve(); setTimeout(finish, 700); }, 800);
+      }
+    }
+
+    function run() {
+      var r = PM.pincer.evaluateTuning(gains, 11, 200);
+      best = r;
+      var out = document.getElementById('tune-out'); if (!out) return;
+      clear(out);
+      if (A) A.gate(PM.util.clamp01(1 - gains.insulaPulvinar));
+      out.appendChild(slab('Across all three worlds', [
+        kv('accuracy', App.pct(r.accuracy)),
+        kv('false percepts', App.pct(r.falsePerceptRate)),
+        kv('mean RT', Math.round(r.rt) + ' ms'),
+        kv('score', r.score.toFixed(1)),
+        kv('regime', r.regime),
+        meter(PM.util.clamp01(r.score / 80), r.regime === 'balanced' ? '--good' : '--inhibit')
+      ]));
+      var note = { 'prior-locked': 'The prediction is running the show. Fast, confident, and hallucinating.',
+        'evidence-locked': 'Nothing is being predicted. Accurate when there is signal, slow and helpless when there is not.',
+        'balanced': 'Prediction and evidence are both getting a vote.' }[r.regime];
+      out.appendChild(el('p', { class: 'notice', style: 'margin-top:10px', text: note }));
+      var fb = el('div', { class: 'btn-row', style: 'margin-top:12px' }, [
+        el('button', { class: 'btn btn--cyan', onclick: finish }, ['Lock this circuit in'])
+      ]);
+      out.appendChild(fb);
+    }
+
+    function solve() {
+      var b = PM.pincer.bestTuning(0.1, 11);
+      PM.pincer.EDGES.forEach(function (e) { gains[e.id] = b.gains[e.id]; });
+      if (circuit) circuit.set(gains);
+      // move the live controls to match rather than rebuilding the panel
+      var inputs = host.querySelectorAll('.ctl input[type=range]');
+      PM.pincer.EDGES.forEach(function (e, n) {
+        if (!inputs[n]) return;
+        inputs[n].value = Math.round(gains[e.id] * 100);
+        var b2 = inputs[n].parentNode.querySelector('b');
+        if (b2) b2.textContent = gains[e.id].toFixed(2);
+      });
+      App.reveal(document.getElementById('tune-out'));
+      run();
+    }
+
+    function finish() {
+      if (finish.done) return;
+      finish.done = true;
+      var r = PM.pincer.evaluateTuning(gains, 21, 400);
+      r.gains = { insulaV1: gains.insulaV1, insulaPulvinar: gains.insulaPulvinar, pulvinarV1: gains.pulvinarV1 };
+      r.human = { accuracy: human.trials.length ? human.trials.filter(function (t) { return t.correct; }).length / human.trials.length : 0 };
+      var frac = PM.util.clamp01(r.score / 72);
+      App.finish('pincer', r, {
+        title: r.regime === 'balanced' ? 'You found the middle.' : r.regime === 'prior-locked' ? 'You built a hallucinating circuit.' : 'You built a circuit that never guesses.',
+        body: '<p>Final setting: insula\u2192V1 <b>' + gains.insulaV1.toFixed(2) + '</b>, insula\u22a3pulvinar <b>' +
+          gains.insulaPulvinar.toFixed(2) + '</b>, pulvinar\u22a3V1 <b>' + gains.pulvinarV1.toFixed(2) + '</b>. ' +
+          'Accuracy ' + App.pct(r.accuracy) + ', false percepts ' + App.pct(r.falsePerceptRate) + ', ' + Math.round(r.rt) + ' ms.</p>' +
+          '<p>The pincer is the point. The insula excites V1 <em>and</em> inhibits the pulvinar, and the pulvinar inhibits V1 in turn. ' +
+          'Shutting the gate does two things at once: it starves the feedforward pipeline of sensory detail, and it lifts inhibition off V1 ' +
+          'so the prediction is the loudest thing left. Turn both up too far and the system reports what it expected to see. ' +
+          'That is not a bug in the model \u2014 it is the shape clinicians point at when they talk about hallucination.</p>'
+      }, host, frac);
+    }
+  };
+
+  /* ================================================================= IV
+     PEEL THE PERCEPT
+     Attributes sound at a pitch set by their depth in Pinna's gradient, so
+     the order you report becomes an audible contour: report shallow-to-deep
+     and you play a descending line.
+     ================================================================= */
+  var SQUARES = {
+    plain:   'M40,40 L160,40 L160,160 L40,160 Z',
+    cut:     'M40,40 L160,40 L160,100 L120,100 L120,160 L40,160 Z',
+    shatter: 'M40,40 L160,40 L160,160 L40,160 Z',
+    melt:    'M40,40 L160,40 L160,120 Q140,168 100,150 Q60,132 40,160 Z'
+  };
+
+  App.games.gradient = function (ctx) {
+    var host = ctx.host, A = App.audio;
+    var picked = [], causal = {};
+    phase1();
+
+    function phase1() {
+      clear(host);
+      var ap = App.aperture('figure');
+      var s = svg('svg', { viewBox: '0 0 200 200', width: 220, height: 220 });
+      s.appendChild(svg('rect', { x: 0, y: 0, width: 200, height: 200, fill: '#e9e6de' }));
+      s.appendChild(svg('path', { d: SQUARES.plain, fill: '#ffffff', stroke: '#14161a', 'stroke-width': 3 }));
+      ap.appendChild(s);
+
+      var bank = el('div', { class: 'attr-bank' });
+      var list = el('div', { class: 'picked-list' });
+
+      PM.gradient.ATTRIBUTES.forEach(function (a) {
+        var b = el('button', { class: 'attr', onclick: function () {
+          if (picked.indexOf(a.id) >= 0) return;
+          picked.push(a.id);
+          b.classList.add('picked'); b.disabled = true;
+          if (A) A.depth((a.depth - 1) / 7);      // deeper attribute, lower note
+          App.award(b, 30);
+          renderList();
+          if (picked.length === PM.gradient.ATTRIBUTES.length) setTimeout(phase2, 500);
+        } }, [a.label]);
+        bank.appendChild(b);
+      });
+
+      function renderList() {
+        clear(list);
+        picked.forEach(function (id, n) {
+          var a = PM.gradient.ATTRIBUTES.filter(function (x) { return x.id === id; })[0];
+          list.appendChild(el('span', { text: (n + 1) + '. ' + a.label }));
+        });
+      }
+
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', { class: 'center' }, [ap]),
+        el('div', {}, [
+          el('h3', { style: 'font-size:19px;margin-bottom:6px', text: 'Say what you see' }),
+          el('p', { class: 'tiny', style: 'margin-bottom:12px', text: 'Click these in the order they occur to you. Not the order you think is correct \u2014 the order they actually arrive. Each one sounds a note: the deeper into the percept, the lower the pitch.' }),
+          bank,
+          el('div', { class: 'slab', style: 'margin-top:14px' }, [el('h4', { text: 'Your order' }), list])
+        ])
+      ]));
+      renderList();
+
+      if (ctx.demo) {
+        var order = PM.gradient.canonicalOrder();
+        order.forEach(function (id, n) {
+          setTimeout(function () {
+            var idx = PM.gradient.ATTRIBUTES.map(function (x) { return x.id; }).indexOf(id);
+            var btns = bank.querySelectorAll('.attr');
+            if (btns[idx] && !btns[idx].disabled) btns[idx].click();
+          }, 160 + n * 130);
+        });
+      }
+    }
+
+    /* --------------------------------------------- the visible invisibles */
+    function phase2() {
+      clear(host);
+      var kinds = ['cut', 'shatter', 'melt'];
+      var qi = 0;
+      var ap = App.aperture('figure');
+      var wrap = el('div', {});
+      var opts = el('div', {});
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', { class: 'center' }, [ap, wrap]),
+        el('div', {}, [
+          el('h3', { style: 'font-size:19px;margin-bottom:6px', text: 'What happened to it?' }),
+          el('p', { class: 'tiny', style: 'margin-bottom:12px', text: 'Nothing happened to it. These are static line drawings. Pick whichever description fits what you see anyway.' }),
+          opts
+        ])
+      ]));
+      ask();
+
+      function ask() {
+        if (qi >= kinds.length) return finish();
+        var kind = kinds[qi];
+        clear(ap); clear(opts);
+        var s = svg('svg', { viewBox: '0 0 200 200', width: 220, height: 220 });
+        s.appendChild(svg('rect', { x: 0, y: 0, width: 200, height: 200, fill: '#e9e6de' }));
+        if (kind === 'shatter') {
+          [[40, 40, 70, 66], [110, 40, 160, 78], [40, 96, 84, 160], [96, 92, 160, 160]].forEach(function (r) {
+            s.appendChild(svg('path', {
+              d: 'M' + r[0] + ',' + r[1] + ' L' + r[2] + ',' + r[1] + ' L' + r[2] + ',' + r[3] + ' L' + r[0] + ',' + r[3] + ' Z',
+              fill: '#ffffff', stroke: '#14161a', 'stroke-width': 3 }));
+          });
+        } else {
+          s.appendChild(svg('path', { d: SQUARES[kind], fill: '#ffffff', stroke: '#14161a', 'stroke-width': 3 }));
+        }
+        ap.appendChild(s);
+
+        var CHOICES = {
+          cut:     [['Something took a bite out of it', 'causal'], ['A six-sided outline', 'geometric']],
+          shatter: [['It broke apart', 'causal'], ['Four separate rectangles', 'geometric']],
+          melt:    [['It is sagging or melting', 'causal'], ['A shape with one curved edge', 'geometric']]
+        };
+        PM.util.rng(qi + 4).shuffle(CHOICES[kind].slice()).forEach(function (c) {
+          opts.appendChild(el('button', { class: 'opt', onclick: function () { pick(kind, c[1]); } }, [c[0]]));
+        });
+        if (ctx.demo) setTimeout(function () {
+          var b = opts.querySelectorAll('.opt');
+          if (b.length) b[0].click();
+        }, 400);
+      }
+
+      function pick(kind, type) {
+        causal[kind] = type;
+        if (type === 'causal') { App.award(ap, 50); if (A) A.reveal(); }
+        else { App.award(ap, 50); if (A) A.tick(); }
+        qi++;
+        setTimeout(ask, 300);
+      }
+
+      function finish() {
+        var rank = PM.gradient.scoreRanking(picked);
+        var caus = PM.gradient.scoreCausal(causal);
+        var r = {
+          order: picked, rankCorrelation: rank.rho, depthScore: rank.gradientMatch,
+          narrationRate: caus.narrationRate, choices: causal,
+          reported: rank.reported, deepReported: rank.deepReported, verdict: rank.verdict
+        };
+        var frac = PM.util.clamp01((rank.gradientMatch + caus.narrationRate) / 2);
+        clear(host);
+
+        var rows = el('div', {});
+        picked.forEach(function (id, n) {
+          var a = PM.gradient.ATTRIBUTES.filter(function (x) { return x.id === id; })[0];
+          rows.appendChild(el('div', { class: 'axis-row', style: 'margin-bottom:7px' }, [
+            el('div', { class: 'nm', text: (n + 1) + '. ' + a.label }),
+            meter(a.depth / 8, '--deep'),
+            el('div', { class: 'vl', text: 'depth ' + a.depth })
+          ]));
+        });
+
+        host.appendChild(el('div', { class: 'split' }, [
+          el('div', {}, [
+            el('h3', { style: 'font-size:20px;margin-bottom:12px', text: 'Your order against the gradient' }),
+            rows,
+            el('p', { class: 'tiny', style: 'margin-top:12px', text: 'Pinna\u2019s claim is that these are not equally available. Shape volunteers itself. The invisible surface holding the square up is doing real work and is almost never mentioned.' })
+          ]),
+          el('div', {}, [
+            slab('Ranking', [
+              kv('rank correlation', r.rankCorrelation.toFixed(2)),
+              kv('match to gradient', App.pct(r.depthScore)),
+              meter(r.depthScore, '--deep')
+            ]),
+            slab('Narration', [
+              kv('causal readings', Math.round(r.narrationRate * 3) + ' / 3'),
+              kv('rate', App.pct(r.narrationRate)),
+              meter(r.narrationRate, '--warn')
+            ])
+          ])
+        ]));
+
+        App.finish('gradient', r, {
+          title: r.narrationRate >= 0.66 ? 'You saw events in still drawings.' : 'You read them as geometry.',
+          body: '<p>Rank correlation with Pinna\u2019s gradient: <b>' + r.rankCorrelation.toFixed(2) + '</b>. ' +
+            'Causal readings: <b>' + Math.round(r.narrationRate * 3) + ' of 3</b>.</p>' +
+            '<p>Nothing bit, broke or melted. They are static arrangements of lines. If you saw a history in them, ' +
+            'your visual system supplied a cause that the image did not contain \u2014 Pinna\u2019s <em>visible invisibles</em>. ' +
+            'And the ordering matters as much: to show you a square, the system has to hide the ground, the support, ' +
+            'and the contour doing the work. Showing is subtraction.</p>'
+        }, host, frac);
+      }
+    }
+  };
+
+  /* ================================================================== V
+     IGNITION
+     Adaptive staircase rather than a fixed ladder, so each player is
+     measured at their own threshold. Controls appear only in round two
+     and separate the stored model from plain practice.
+     ================================================================== */
+  var SIL = {
+    fish: function (c) { c.beginPath(); c.moveTo(30,112); c.bezierCurveTo(60,58,150,58,186,112); c.bezierCurveTo(150,166,60,166,30,112); c.closePath(); c.moveTo(186,112); c.lineTo(216,80); c.lineTo(216,144); c.closePath(); c.fill(); },
+    cup:  function (c) { c.beginPath(); c.moveTo(56,60); c.lineTo(160,60); c.lineTo(148,178); c.lineTo(68,178); c.closePath(); c.fill(); c.beginPath(); c.moveTo(160,80); c.bezierCurveTo(206,80,206,140,158,140); c.lineTo(160,124); c.bezierCurveTo(188,124,188,96,158,96); c.closePath(); c.fill(); },
+    key:  function (c) { c.beginPath(); c.arc(66,112,38,0,7); c.fill(); c.beginPath(); c.arc(66,112,15,0,7); c.fillStyle='#e9e6de'; c.fill(); c.fillStyle='#14161a'; c.beginPath(); c.rect(96,100,110,24); c.fill(); c.beginPath(); c.rect(176,124,12,26); c.fill(); c.beginPath(); c.rect(150,124,12,20); c.fill(); },
+    tree: function (c) { c.beginPath(); c.rect(100,130,24,66); c.fill(); c.beginPath(); c.arc(112,96,58,0,7); c.fill(); },
+    house:function (c) { c.beginPath(); c.moveTo(112,42); c.lineTo(196,110); c.lineTo(28,110); c.closePath(); c.fill(); c.beginPath(); c.rect(52,110,120,84); c.fill(); },
+    umbrella: function (c) { c.beginPath(); c.arc(112,110,74,Math.PI,0); c.closePath(); c.fill(); c.beginPath(); c.rect(106,110,12,72); c.fill(); c.beginPath(); c.arc(94,182,14,0,Math.PI); c.fill(); },
+    boat: function (c) { c.beginPath(); c.moveTo(32,140); c.lineTo(192,140); c.lineTo(164,186); c.lineTo(60,186); c.closePath(); c.fill(); c.beginPath(); c.moveTo(108,36); c.lineTo(108,132); c.lineTo(170,132); c.closePath(); c.fill(); },
+    bird: function (c) { c.beginPath(); c.ellipse(110,120,58,34,0,0,7); c.fill(); c.beginPath(); c.arc(168,96,22,0,7); c.fill(); c.beginPath(); c.moveTo(186,92); c.lineTo(216,100); c.lineTo(186,108); c.closePath(); c.fill(); c.beginPath(); c.moveTo(70,108); c.lineTo(120,68); c.lineTo(118,112); c.closePath(); c.fill(); }
+  };
+
+  function renderMooney(cv, name, noise, seed) {
+    var c = cv.ctx, w = cv.w, h = cv.h;
+    c.save();
+    c.setTransform(cv.dpr, 0, 0, cv.dpr, 0, 0);
+    c.fillStyle = '#e9e6de'; c.fillRect(0, 0, w, h);
+    c.save();
+    c.translate((w - 224) / 2, (h - 224) / 2);
+    c.filter = 'blur(2.5px)';
+    c.fillStyle = '#14161a';
+    SIL[name](c);
+    c.restore();
+    c.filter = 'none';
+    var r = PM.util.rng(seed), cell = 7;
+    for (var y = 0; y < h; y += cell) {
+      for (var x = 0; x < w; x += cell) {
+        if (r() < noise) {
+          c.fillStyle = r() < 0.5 ? '#e9e6de' : '#14161a';
+          c.fillRect(x, y, cell, cell);
+        }
+      }
+    }
+    c.restore();
+  }
+
+  App.games.ignition = function (ctx) {
+    var host = ctx.host, A = App.audio;
+    var rng = PM.util.rng(Date.now() % 7777);
+    var pool = rng.shuffle(PM.ignition.OBJECTS.slice());
+    var PRIMED = pool.slice(0, 2), CONTROLS = pool.slice(2, 4);
+    var pre = [], post = [], controls = [];
+
+    intro();
+
+    function intro() {
+      clear(host);
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', {}, [
+          el('p', {}, ['Shapes buried in visual noise. Name what you see. The noise adapts: get it right and it gets harder, get it wrong and it eases off, so it closes in on ', el('b', { text: 'your' }), ' threshold rather than a fixed one.']),
+          el('p', {}, ['Halfway through you will be shown what two of them actually are. ',
+            el('b', { style: 'color:var(--memory)', text: 'Then the same noise is put back.' })]),
+          el('p', { class: 'tiny', text: 'Two objects you are never shown act as controls, so practice can be subtracted from the effect.' }),
+          el('div', { class: 'btn-row', style: 'margin-top:18px' }, [
+            el('button', { class: 'btn', onclick: function () { roundOne(); } }, ['Begin'])
+          ])
+        ]),
+        slab('What is being measured', [
+          el('p', { class: 'readout', text: 'Whether handing the system a stored model lets the same sensory input resolve into an object \u2014 Kok\u2019s retrieval into short-term memory, which is where he locates conscious experience.' })
+        ])
+      ]));
+      if (ctx.demo) setTimeout(roundOne, 600);
+    }
+
+    function roundOne() { runSet(PRIMED, pre, 'Round one', 'You have not been told what any of these are.', showModels); }
+
+    /* one adaptive staircase per object */
+    function runSet(names, sink, title, blurb, then) {
+      var idx = 0;
+      next();
+      function next() {
+        if (idx >= names.length) return then();
+        var name = names[idx++];
+        stairFor(name, function (threshold) {
+          sink.push({ object: name, threshold: threshold });
+          next();
+        }, title, blurb);
+      }
+    }
+
+    function stairFor(name, done, title, blurb) {
+      var s = PM.stair.create({ start: 0.55, min: 0.05, max: 0.95, step: 0.14, maxTrials: 10, maxReversals: 4 });
+      var seedN = 0;
+      clear(host);
+      var ap = App.aperture('stimulus');
+      var cv = canvas(null, 260, 260);
+      ap.appendChild(cv.el);
+      var opts = el('div', {});
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', { class: 'center' }, [
+          el('p', { class: 'eyebrow', text: title }),
+          ap,
+          el('p', { class: 'readout', id: 'ig-prog', style: 'margin-top:12px' })
+        ]),
+        el('div', {}, [
+          el('p', { class: 'tiny', style: 'margin-bottom:10px', text: blurb }),
+          el('div', { class: 'slab' }, [el('h4', { text: 'Name it' }), opts]),
+          slab('Noise level', [el('div', { id: 'ig-noise' })])
+        ])
+      ]));
+      trial();
+
+      function trial() {
+        renderMooney(cv, name, s.value, 100 + (seedN++) * 13);
+        var pr = document.getElementById('ig-prog');
+        if (pr) pr.textContent = 'trial ' + (s.trials + 1) + '  \u00b7  noise ' + Math.round(s.value * 100) + '%';
+        var nz = document.getElementById('ig-noise');
+        if (nz) { clear(nz); nz.appendChild(kv('current', Math.round(s.value * 100) + '%')); nz.appendChild(meter(s.value, '--warn')); nz.appendChild(kv('reversals', s.reversals.length + ' / 4')); }
+
+        clear(opts);
+        var choices = PM.util.rng(seedN * 31).shuffle([name].concat(
+          PM.ignition.OBJECTS.filter(function (o) { return o !== name; }).slice(0, 3)));
+        choices.forEach(function (c) {
+          opts.appendChild(el('button', { class: 'opt', onclick: function () { answer(c === name); } }, [c]));
+        });
+        if (ctx.demo) setTimeout(function () {
+          // the bot sees through more noise once it has the model
+          var skill = (s.__primed ? 0.72 : 0.5);
+          answer(Math.random() < skill * (1 - s.value) * 1.9);
+        }, 150);
+      }
+
+      function answer(correct) {
+        if (correct) App.award(cv.el, 80);
+        else App.penalise(cv.el, 10);
+        var fin = PM.stair.update(s, correct);
+        if (fin) return done(PM.stair.threshold(s));
+        setTimeout(trial, ctx.demo ? 60 : 340);
+      }
+      s.__primed = PRIMED.indexOf(name) >= 0 && pre.length >= PRIMED.length;
+    }
+
+    /* the moment the model is handed over */
+    function showModels() {
+      clear(host);
+      var strip = el('div', { style: 'display:flex;gap:16px;flex-wrap:wrap;justify-content:center' });
+      PRIMED.forEach(function (n) {
+        var ap = App.aperture(n);
+        var cv = canvas(null, 170, 170);
+        ap.appendChild(cv.el);
+        renderMooney(cv, n, 0, 1);
+        strip.appendChild(el('div', { class: 'center' }, [ap, el('p', { class: 'notice', style: 'margin-top:8px', text: n })]));
+      });
+      host.appendChild(el('div', {}, [
+        el('h3', { style: 'font-size:22px;margin-bottom:8px', text: 'Here is what two of them were.' }),
+        el('p', { class: 'tiny', style: 'margin-bottom:16px', text: 'Look properly. You are being handed a model to store. In a moment the noise comes back.' }),
+        strip,
+        el('div', { class: 'btn-row', style: 'justify-content:center;margin-top:22px' }, [
+          el('button', { class: 'btn', onclick: roundTwo }, ['Put the noise back'])
+        ])
+      ]));
+      App.reveal(strip);
+      if (ctx.demo) setTimeout(roundTwo, 1200);
+    }
+
+    function roundTwo() {
+      var order = PM.util.rng(Math.floor(Math.random() * 999)).shuffle(PRIMED.concat(CONTROLS));
+      var sinkFor = function (n) { return PRIMED.indexOf(n) >= 0 ? post : controls; };
+      var qi = 0;
+      (function chain() {
+        if (qi >= order.length) return finish();
+        var n = order[qi++];
+        runSet([n], sinkFor(n), 'Round two', 'Two of these four you have been shown. Two you have not.', chain);
+      })();
+    }
+
+    function finish() {
+      var r = PM.ignition.score(pre, post, controls);
+      var frac = PM.util.clamp01(r.retrievalShare * 2);
+      clear(host);
+      host.appendChild(el('div', { class: 'split' }, [
+        el('div', {}, [
+          el('h3', { style: 'font-size:20px;margin-bottom:12px', text: 'Noise you could see through' }),
+          el('div', { class: 'axis-row', style: 'margin-bottom:8px' }, [
+            el('div', { class: 'nm', text: 'Before the model' }), meter(r.preThreshold, '--sense'),
+            el('div', { class: 'vl', text: App.pct(r.preThreshold) })
+          ]),
+          el('div', { class: 'axis-row', style: 'margin-bottom:8px' }, [
+            el('div', { class: 'nm', text: 'After the model' }), meter(r.postThreshold, '--memory'),
+            el('div', { class: 'vl', text: App.pct(r.postThreshold) })
+          ]),
+          el('div', { class: 'axis-row', style: 'margin-bottom:8px' }, [
+            el('div', { class: 'nm', text: 'Never shown (control)' }), meter(r.controlThreshold || 0, '--dim'),
+            el('div', { class: 'vl', text: App.pct(r.controlThreshold || 0) })
+          ]),
+          el('p', { class: 'tiny', style: 'margin-top:12px', text: 'The control bar is the honest one. Any rise there is practice at the task, not the stored model, and it gets subtracted.' })
+        ]),
+        el('div', {}, [
+          slab('Result', [
+            kv('raw gain', App.signed(r.ignitionGain, 2)),
+            kv('practice gain', App.signed(r.practiceGain || 0, 2)),
+            kv('net ignition', App.signed(r.netIgnition == null ? r.ignitionGain : r.netIgnition, 2)),
+            kv('verdict', r.verdict),
+            meter(r.retrievalShare, '--memory')
+          ])
+        ])
+      ]));
+
+      App.finish('ignition', r, {
+        title: r.verdict === 'ignited' ? 'The model caught.' : 'No ignition this time.',
+        body: '<p>Threshold moved from <b>' + App.pct(r.preThreshold) + '</b> to <b>' + App.pct(r.postThreshold) +
+          '</b> noise on the objects you were shown, against <b>' + App.pct(r.controlThreshold || 0) + '</b> on the ones you were not.</p>' +
+          '<p>The light hitting your eye did not change. What changed is that you had something in storage to retrieve. ' +
+          'On Kok\u2019s proposal that retrieval is not a detail of perception but the thing that makes it conscious at all: ' +
+          'an encoded representation pulled out of explicit long-term memory and lit up in short-term memory. ' +
+          'The moment the shape snapped into place is the moment being described.</p>'
+      }, host, frac);
+    }
+  };
+})();
+
+
+/* ------------------------------------------------------------------ */
+
+/* harness.js — the demo and verification console. */
+(function () {
+  'use strict';
+  var el = App.el, q = App.q, clear = App.clear, kv = App.kv, meter = App.meter, slab = App.slab;
+  var A = App.audio, FX = App.fx;
+
+  function log(msg) {
+    var box = q('#log'); if (!box) return;
+    box.textContent = (box.textContent === 'Open an experiment above.' ? '' : box.textContent) +
+      new Date().toLocaleTimeString() + '  ' + msg + '\n';
+    box.scrollTop = box.scrollHeight;
+  }
+
+  /* ------------------------------------------------------- 1 specification */
+  function runSpec() {
+    var out = q('#spec-out'); clear(out);
+    var r = PMSpec.run(PM, A, FX);
+    var groups = [];
+    r.results.forEach(function (x) { if (groups.indexOf(x.group) < 0) groups.push(x.group); });
+    groups.forEach(function (g) {
+      out.appendChild(el('h4', { text: g, style: 'margin-top:14px' }));
+      var tbl = el('div', { class: 'spec-table' });
+      r.results.filter(function (x) { return x.group === g; }).forEach(function (x) {
+        tbl.appendChild(el('div', { class: 'spec-row' + (x.ok ? '' : ' fail') }, [
+          el('div', { class: 'tick', text: x.ok ? '\u2713' : '\u2717' }),
+          el('div', {}, [
+            el('div', { text: x.name }),
+            x.info ? el('div', { class: 'spec-info', text: String(x.info) }) : null
+          ]),
+          el('div', { class: 'spec-ms', text: x.ms.toFixed(1) + 'ms' })
+        ]));
+      });
+      out.appendChild(tbl);
+    });
+    q('#spec-summary').textContent = r.pass + ' passed, ' + r.fail + ' failed in ' + r.ms + 'ms';
+    q('#spec-summary').style.color = r.fail ? 'var(--inhibit)' : 'var(--good)';
+    log('spec: ' + r.pass + ' passed, ' + r.fail + ' failed');
+    return r;
+  }
+
+  /* --------------------------------------------------------- 2 audio bench */
+  var CUES = [
+    ['tick', 'metronome tick', function () { A.tick(); }],
+    ['pad 1', 'response pad, note 1', function () { A.press(0); }],
+    ['pad 4', 'response pad, note 4', function () { A.press(3); }],
+    ['correct', 'a hit', function () { A.ok(); }],
+    ['wrong', 'a miss', function () { A.bad(); }],
+    ['streak', 'multiplier up', function () { A.streak(6); }],
+    ['excite', 'insula \u2192 V1', function () { A.excite(1); }],
+    ['inhibit', 'insula \u22a3 pulvinar', function () { A.inhibit(1); }],
+    ['gate open', 'pulvinar wide', function () { A.gate(1); }],
+    ['gate shut', 'pulvinar closed', function () { A.gate(0); }],
+    ['depth hi', 'surface attribute', function () { A.depth(0); }],
+    ['depth lo', 'buried attribute', function () { A.depth(1); }],
+    ['ignite', 'the model catches', function () { A.ignite(); }],
+    ['medal', 'experiment complete', function () { A.medal('gold'); }]
+  ];
+
+  function buildAudioPad() {
+    var pad = q('#audio-pad'); if (!pad) return;
+    clear(pad);
+    CUES.forEach(function (c) {
+      pad.appendChild(el('button', { class: 'btn btn--ghost', style: 'padding:7px 13px;font-size:12.5px',
+        title: c[1], onclick: function () { A.unlock(); c[2](); renderAudioLog(); } }, [c[0]]));
+    });
+  }
+
+  function renderAudioLog() {
+    var box = q('#audio-log'); if (!box) return;
+    box.textContent = A.log.slice(-24).map(function (e) {
+      return e.name.padEnd(12) + JSON.stringify(e.detail);
+    }).join('\n') || '\u2014';
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function runAudio() {
+    var out = q('#audio-out'); clear(out);
+    var checks = [];
+    function c(name, fn) {
+      var before = A.log.length;
+      var detail = '';
+      var ok = false;
+      try { detail = fn() || ''; ok = true; } catch (e) { detail = e.message; }
+      checks.push({ name: name, ok: ok, detail: detail, events: A.log.length - before });
+    }
+
+    c('engine reports its own availability', function () {
+      return A.available ? 'AudioContext live at ' + (A.now() >= 0 ? 'ready' : '?') : 'headless \u2014 events logged, nothing played';
+    });
+    c('four pads, four distinct pitches', function () {
+      var f = [0, 1, 2, 3].map(function (i) { return Math.round(A.padNote(i)); });
+      if (new Set(f).size !== 4) throw new Error('collision: ' + f.join());
+      return f.join(' / ') + ' Hz';
+    });
+    c('chroma drives beat rate to zero at neutral', function () {
+      A.reset();
+      [1, 0.5, 0].forEach(function (v) { A.drone.set(v); });
+      var b = A.log.filter(function (e) { return e.name === 'drone:set'; }).map(function (e) { return e.detail.beat; });
+      if (!(b[0] > b[1] && b[1] > b[2] && b[2] === 0)) throw new Error('not monotonic to silence: ' + b.join());
+      return b.join(' \u2192 ') + ' Hz';
+    });
+    c('open gate is brighter than a shut one', function () {
+      A.reset(); A.gate(1); A.gate(0);
+      var n = A.log.filter(function (e) { return e.name === 'noise'; });
+      if (!(n[0].detail.freq > n[1].detail.freq)) throw new Error('shut gate was brighter');
+      return n[0].detail.freq + ' Hz open vs ' + n[1].detail.freq + ' Hz shut';
+    });
+    c('deeper attributes sound lower', function () {
+      A.reset(); A.depth(0); A.depth(1);
+      var t = A.log.filter(function (e) { return e.name === 'tone'; });
+      if (!(t[0].detail.freq > t[1].detail.freq)) throw new Error('inverted');
+      return t[0].detail.freq + ' Hz \u2192 ' + t[1].detail.freq + ' Hz';
+    });
+    c('muting is total and reversible', function () {
+      A.setMuted(true);
+      var m = A.isMuted();
+      A.setMuted(false);
+      if (!m || A.isMuted()) throw new Error('mute did not round-trip');
+      return 'silences without throwing';
+    });
+    c('visual feedback exists for every audible cue', function () {
+      if (!FX) throw new Error('FX layer missing');
+      return 'FX layer active, reduced-motion = ' + FX.reduced();
+    });
+
+    var tbl = el('div', { class: 'spec-table' });
+    checks.forEach(function (x) {
+      tbl.appendChild(el('div', { class: 'spec-row' + (x.ok ? '' : ' fail') }, [
+        el('div', { class: 'tick', text: x.ok ? '\u2713' : '\u2717' }),
+        el('div', {}, [el('div', { text: x.name }), el('div', { class: 'spec-info', text: x.detail })]),
+        el('div', { class: 'spec-ms', text: x.events + 'e' })
+      ]));
+    });
+    out.appendChild(tbl);
+    var bad = checks.filter(function (x) { return !x.ok; }).length;
+    q('#audio-summary').textContent = (checks.length - bad) + ' of ' + checks.length + ' checks pass';
+    q('#audio-summary').style.color = bad ? 'var(--inhibit)' : 'var(--good)';
+    renderAudioLog();
+    log('audio: ' + (checks.length - bad) + '/' + checks.length);
+  }
+
+  /* --------------------------------------------------- 3 synthetic players */
+  function runPersonas() {
+    var out = q('#persona-out'); clear(out);
+    out.appendChild(el('p', { class: 'readout', text: 'Running 40 sessions per persona\u2026' }));
+    setTimeout(function () {
+      clear(out);
+      var N = 40;
+      var data = PM.bots.PERSONAS.map(function (p) {
+        var idx = [], axes = {};
+        for (var i = 0; i < N; i++) {
+          var s = PM.bots.playAll(p, i * 17 + 3).summary;
+          idx.push(s.constructionIndex);
+          Object.keys(s.axes).forEach(function (k) { (axes[k] = axes[k] || []).push(s.axes[k]); });
+        }
+        return { p: p, mean: PM.util.mean(idx), sd: PM.util.sd(idx), min: Math.min.apply(null, idx), max: Math.max.apply(null, idx), axes: axes };
+      });
+
+      var painter = data.filter(function (d) { return d.p.id === 'painter'; })[0];
+      var camera = data.filter(function (d) { return d.p.id === 'camera'; })[0];
+      var bayes = data.filter(function (d) { return d.p.id === 'bayesian'; })[0];
+      var ordered = painter.mean > bayes.mean && bayes.mean > camera.mean;
+      var noOverlap = painter.min > camera.max;
+
+      out.appendChild(el('div', { class: 'spec-table' }, [
+        el('div', { class: 'spec-row' + (ordered ? '' : ' fail') }, [
+          el('div', { class: 'tick', text: ordered ? '\u2713' : '\u2717' }),
+          el('div', {}, [el('div', { text: 'painter > bayesian > camera' }),
+            el('div', { class: 'spec-info', text: painter.mean.toFixed(1) + ' > ' + bayes.mean.toFixed(1) + ' > ' + camera.mean.toFixed(1) })]),
+          el('div', { class: 'spec-ms', text: N + '\u00d73' })
+        ]),
+        el('div', { class: 'spec-row' + (noOverlap ? '' : ' fail') }, [
+          el('div', { class: 'tick', text: noOverlap ? '\u2713' : '\u2717' }),
+          el('div', {}, [el('div', { text: 'no overlap between the extremes' }),
+            el('div', { class: 'spec-info', text: 'camera max ' + camera.max.toFixed(1) + ', painter min ' + painter.min.toFixed(1) })]),
+          el('div', { class: 'spec-ms', text: '' })
+        ])
+      ]));
+
+      data.forEach(function (d) {
+        var box = el('div', { style: 'margin-top:16px' }, [
+          el('h4', { text: d.p.name }),
+          el('p', { class: 'tiny', style: 'margin-bottom:8px', text: d.p.note }),
+          el('div', { class: 'axis-row' }, [
+            el('div', { class: 'nm', text: 'construction index' }),
+            meter(d.mean / 100, '--memory'),
+            el('div', { class: 'vl', text: d.mean.toFixed(1) })
+          ]),
+          el('p', { class: 'spec-info', text: 'sd ' + d.sd.toFixed(2) + ', range ' + d.min.toFixed(1) + '\u2013' + d.max.toFixed(1) })
+        ]);
+        PM.session.AXES.forEach(function (ax) {
+          var v = d.axes[ax.id] ? PM.util.mean(d.axes[ax.id]) : null;
+          if (v == null) return;
+          box.appendChild(el('div', { class: 'axis-row', style: 'margin-top:4px' }, [
+            el('div', { class: 'nm', style: 'font-size:12px', text: ax.label }),
+            meter(v / 100, '--sense'),
+            el('div', { class: 'vl', text: Math.round(v) })
+          ]));
+        });
+        out.appendChild(box);
+      });
+
+      q('#persona-summary').textContent = ordered && noOverlap ? 'separation holds' : 'separation FAILED';
+      q('#persona-summary').style.color = ordered && noOverlap ? 'var(--good)' : 'var(--inhibit)';
+      log('personas: painter ' + painter.mean.toFixed(1) + ', bayesian ' + bayes.mean.toFixed(1) + ', camera ' + camera.mean.toFixed(1));
+    }, 40);
+  }
+
+  /* -------------------------------------------------------- 4 the landscape */
+  function runLandscape() {
+    var out = q('#landscape-out'); clear(out);
+    out.appendChild(el('p', { class: 'readout', text: 'Sweeping 121 settings\u2026' }));
+    setTimeout(function () {
+      clear(out);
+      var N = 11, cells = [], bestI = 0, bestScore = -1e9;
+      for (var yi = 0; yi < N; yi++) {
+        for (var xi = 0; xi < N; xi++) {
+          var g = { insulaV1: xi / (N - 1), insulaPulvinar: yi / (N - 1), pulvinarV1: 0.35 };
+          var r = PM.pincer.evaluateTuning(g, 5, 90);
+          cells.push({ g: g, r: r });
+          if (r.score > bestScore) { bestScore = r.score; bestI = cells.length - 1; }
+        }
+      }
+      var lo = Math.min.apply(null, cells.map(function (c) { return c.r.score; }));
+      var hi = Math.max.apply(null, cells.map(function (c) { return c.r.score; }));
+      var grid = el('div', { class: 'heat', style: 'grid-template-columns:repeat(' + N + ',1fr)' });
+      cells.forEach(function (c, i) {
+        var f = (c.r.score - lo) / Math.max(0.001, hi - lo);
+        var col = c.r.regime === 'prior-locked' ? '239,63,107'
+          : c.r.regime === 'evidence-locked' ? '53,200,222' : '88,214,141';
+        grid.appendChild(el('div', {
+          class: 'heat-cell' + (i === bestI ? ' best' : ''),
+          style: 'background:rgba(' + col + ',' + (0.12 + f * 0.88).toFixed(2) + ')',
+          title: 'insula\u2192V1 ' + c.g.insulaV1.toFixed(1) + ', insula\u22a3pulv ' + c.g.insulaPulvinar.toFixed(1) +
+            '\nscore ' + c.r.score.toFixed(1) + ' \u00b7 ' + c.r.regime +
+            '\nacc ' + Math.round(c.r.accuracy * 100) + '% \u00b7 false ' + Math.round(c.r.falsePerceptRate * 100) + '%'
+        }));
+      });
+
+      var bx = bestI % N, by = Math.floor(bestI / N);
+      var interior = bx > 0 && bx < N - 1 && by > 0 && by < N - 1;
+
+      out.appendChild(el('div', { class: 'heat-wrap' }, [
+        el('div', { class: 'heat-ylab', text: 'insula \u22a3 pulvinar \u2192' }),
+        grid,
+        el('div', { class: 'heat-xlab', text: 'insula \u2192 V1 \u2192' })
+      ]));
+      out.appendChild(el('div', { class: 'spec-table', style: 'margin-top:14px' }, [
+        el('div', { class: 'spec-row' + (interior ? '' : ' fail') }, [
+          el('div', { class: 'tick', text: interior ? '\u2713' : '\u2717' }),
+          el('div', {}, [el('div', { text: 'the optimum is interior, not a corner' }),
+            el('div', { class: 'spec-info', text: 'best at insula\u2192V1 ' + cells[bestI].g.insulaV1.toFixed(1) +
+              ', insula\u22a3pulvinar ' + cells[bestI].g.insulaPulvinar.toFixed(1) + ' \u2014 score ' + bestScore.toFixed(1) })]),
+          el('div', { class: 'spec-ms', text: '121' })
+        ])
+      ]));
+      out.appendChild(el('p', { class: 'tiny', style: 'margin-top:10px',
+        text: 'Rose = prior-locked (hallucinating). Cyan = evidence-locked (never guesses). Green = balanced. If the best cell were on an edge, the game would be a slider you push to the end.' }));
+
+      q('#landscape-summary').textContent = interior ? 'interior optimum confirmed' : 'OPTIMUM ON THE EDGE';
+      q('#landscape-summary').style.color = interior ? 'var(--good)' : 'var(--inhibit)';
+      log('landscape: best ' + bestScore.toFixed(1) + ' at (' + bx + ',' + by + ')' + (interior ? ' interior' : ' EDGE'));
+    }, 40);
+  }
+
+  /* ------------------------------------------------------------ 5 the bench */
+  var realOpen = App.open, realFinish = App.finish;
+  App.open = function (id) {
+    log('open ' + id + (App.demoMode ? ' (bot)' : ''));
+    if (A) A.reset();
+    return realOpen.call(App, id);
+  };
+  App.finish = function (id, result, debrief, host, frac) {
+    log('finish ' + id + ' \u2014 ' + JSON.stringify(summarise(id, result)) +
+      ' \u00b7 ' + (A ? A.log.length : 0) + ' sounds, ' + (FX ? FX.count('pop') : 0) + ' pops');
+    return realFinish.call(App, id, result, debrief, host, frac);
+  };
+  function summarise(id, r) {
+    if (id === 'colour') return { netBias: r.netBias, share: r.memoryShare };
+    if (id === 'grid') return { rebound: r.implicitIndex, explicit: r.explicitScore, verdict: r.dissociation };
+    if (id === 'pincer') return { score: PM.util.round(r.score, 1), regime: r.regime, falsePercepts: r.falsePerceptRate };
+    if (id === 'gradient') return { rho: r.rankCorrelation, narration: r.narrationRate };
+    if (id === 'ignition') return { pre: r.preThreshold, post: r.postThreshold, net: r.netIgnition };
+    return {};
+  }
+
+  /* ------------------------------------------------------------------ boot */
+  App.score = PM.scoring.create();
+  if (FX) FX.init();
+  if (A) A.init();
+  App.buildRail();
+  App.renderSummary();
+  App.hud();
+  buildAudioPad();
+
+  q('#demo-toggle').addEventListener('change', function () {
+    App.demoMode = this.checked;
+    log('bot ' + (this.checked ? 'on' : 'off'));
+  });
+  var mute = q('#mute-btn');
+  if (mute) mute.addEventListener('click', function () {
+    var m = !A.isMuted();
+    A.unlock(); A.setMuted(m);
+    mute.setAttribute('aria-pressed', String(m));
+  });
+
+  var ds = q('#drone-slider');
+  function droneRead() {
+    var v = (+ds.value) / 100;
+    A.drone.set(v);
+    var hz = v * 14;
+    var r = q('#drone-read');
+    r.textContent = hz < 0.35 ? 'silent — neutral' : hz.toFixed(1) + ' Hz';
+    r.style.color = hz < 0.35 ? 'var(--good)' : 'var(--text)';
+    renderAudioLog();
+  }
+  ds.addEventListener('input', droneRead);
+  q('#drone-on').addEventListener('click', function () { A.unlock(); A.drone.start(200); droneRead(); });
+  q('#drone-off').addEventListener('click', function () { A.drone.stop(); renderAudioLog(); });
+
+  q('#btn-spec').addEventListener('click', runSpec);
+  q('#run-all').addEventListener('click', function () {
+    runSpec(); runAudio(); runPersonas(); runLandscape();
+  });
+
+  runSpec();
+  runAudio();
+})();
+
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<header class="hud">
+  <div class="hud-in">
+    <div>
+      <div class="hud-lab">Score</div>
+      <div class="hud-score" id="hud-score">0</div>
+    </div>
+    <nav class="bars" id="bars" aria-label="Experiments"></nav>
+    <div class="hud-streak" id="hud-streak" data-on="0">
+      <span id="hud-streak-n">0</span>
+    </div>
+    <button class="icon-btn" id="mute-btn" aria-pressed="false" title="Mute sound">M</button>
+  </div>
+</header>
+
+<div class="shell">
+  <section class="hero" style="grid-template-columns:1fr;padding-bottom:20px">
+    <div>
+      <div class="eyebrow">Verification console</div>
+      <h1 style="font-size:clamp(34px,5.4vw,58px)">Prove the five<br>experiments <em>work.</em></h1>
+      <p class="lede">
+        Everything below runs against the same engine the games use. The
+        specification, the sound design, synthetic participants, the full
+        parameter landscape of the pincer, and the real games driven by a bot.
+      </p>
+      <div class="hero-cta">
+        <button class="btn" id="run-all">Run everything</button>
+        <button class="btn btn--ghost" id="btn-spec">Specification only</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head"><h2>1 · Specification</h2><span class="readout" id="spec-summary">not run</span></div>
+    <div class="slab" id="spec-out"><p class="readout">Not run yet.</p></div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head"><h2>2 · Audio and visual aids</h2><span class="readout" id="audio-summary">not run</span></div>
+    <div class="split">
+      <div class="slab">
+        <h4>Hear every cue</h4>
+        <p class="tiny" style="margin-bottom:12px">
+          Each of these is generated, not loaded. Click to play. The panel to
+          the right asserts the relationships that make them informative
+          rather than decorative.
+        </p>
+        <div class="btn-row" id="audio-pad"></div>
+        <h4 style="margin-top:18px">Chroma drone (experiment I)</h4>
+        <p class="tiny" style="margin-bottom:8px">Drag: the beat rate should fall to silence at zero.</p>
+        <input type="range" id="drone-slider" min="0" max="100" value="60" aria-label="Chroma">
+        <div class="kv"><span>beat rate</span><span id="drone-read">—</span></div>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn btn--ghost" id="drone-on">Start drone</button>
+          <button class="btn btn--ghost" id="drone-off">Stop</button>
+        </div>
+      </div>
+      <div>
+        <div class="slab" id="audio-out"><p class="readout">Not run yet.</p></div>
+        <div class="slab" style="margin-top:10px">
+          <h4>Event log</h4>
+          <pre class="logbox" id="audio-log">—</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head"><h2>3 · Synthetic participants</h2><span class="readout" id="persona-summary">not run</span></div>
+    <div class="slab" id="persona-out"><p class="readout">Not run yet.</p></div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head"><h2>4 · Pincer landscape</h2><span class="readout" id="landscape-summary">not run</span></div>
+    <div class="slab" id="landscape-out"><p class="readout">Not run yet.</p></div>
+  </section>
+
+  <section class="hsec">
+    <div class="rail-head">
+      <h2>5 · Live bench</h2>
+      <label class="readout" style="display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" id="demo-toggle"> drive with a bot
+      </label>
+    </div>
+    <div class="rail" id="rail"></div>
+    <div class="stage" id="stage"></div>
+    <div class="slab" style="margin-top:16px">
+      <h4>Bench log</h4>
+      <pre class="logbox" id="log">Open an experiment above.</pre>
+    </div>
+    <div class="summary-wrap" id="summary-panel">
+      <div class="rail-head"><h2>Session</h2></div>
+      <div id="summary-body"></div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>Same engine, same games, same sounds as the suite itself. Nothing is mocked.</p>
+  </footer>
+</div>
